@@ -49,6 +49,23 @@ enum MarkdownWriter {
         return md
     }
 
+    /// Puts the names the AI worked out from the conversation in place of the speaker labels
+    /// ("[Reunião]" or "[Pessoa 2]" becomes "[Ana]"). "[You]" stays, so your lines stand out.
+    static func namingSpeakers(_ transcript: String, _ speakers: [Minutes.SpeakerName], strings: MinutesStrings) -> String {
+        var text = transcript
+        for speaker in speakers {
+            let label = speaker.label.trimmingCharacters(in: CharacterSet(charactersIn: "[] ").union(.whitespacesAndNewlines))
+            let name = oneLine(speaker.name)
+            guard !label.isEmpty, !name.isEmpty, name != label, name.count <= 40,
+                  !MeetingLanguage.youLabels.contains(label), !MeetingLanguage.youLabels.contains(name),
+                  // "Ana e Bruno" or "Ana, Bruno" is a group, not a speaker.
+                  name.range(of: #"[,/&]| e | and | y | et | und "#, options: .regularExpression) == nil
+            else { continue }
+            text = text.replacingOccurrences(of: "] [\(label)]:**", with: "] [\(name)]:**")
+        }
+        return text
+    }
+
     private static func list(_ items: [String]?, empty: String, missing: Bool, strings: MinutesStrings) -> String {
         if missing { return "- _\(strings.notGenerated)_\n\n" }
         let clean = (items ?? []).map { oneLine($0) }.filter { !$0.isEmpty }
@@ -89,6 +106,9 @@ enum MeetingProcessor {
         let meta = SessionMeta.load(from: dir) ?? SessionMeta(startDate: Date())
         let locale = meta.language.map { Locale(identifier: $0) } ?? MeetingLanguage.locale
         let strings = MeetingLanguage.strings(for: locale)
+        // The Mac must not fall asleep before the minutes are written (closing the lid still sleeps).
+        let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Writing meeting minutes")
+        defer { ProcessInfo.processInfo.endActivity(awake) }
         let micURL = dir.appendingPathComponent(SessionMeta.micFile)
         let systemURL = dir.appendingPathComponent(SessionMeta.systemFile)
         let startedAt = Date()
@@ -97,10 +117,23 @@ enum MeetingProcessor {
         try await Transcription.ensureModel(locale: locale)
         async let micPhrases = Transcription.transcribe(fileURL: micURL, locale: locale)
         async let systemPhrases = Transcription.transcribe(fileURL: systemURL, locale: locale)
+        let separate = Settings.shared.separateVoices
+        async let meetingVoices = separate ? VoiceSeparation.voices(in: systemURL, track: "meeting") : nil
+        async let microphoneVoices = separate ? VoiceSeparation.voices(in: micURL, track: "microphone") : nil
         let (mic, system) = try await (micPhrases, systemPhrases)
+        let (meetingTrack, microphoneTrack) = await (meetingVoices, microphoneVoices)
+        let voices = meetingTrack?.turns ?? []
+        var room: RoomVoices?
+        if let meetingTrack, let microphoneTrack {
+            let matches = VoiceSeparation.alsoInMeeting(microphone: microphoneTrack, meeting: meetingTrack)
+            room = RoomVoices(turns: microphoneTrack.turns, matches: matches)
+            if !matches.isEmpty {
+                Log.info("Voices: \(matches.count) of \(microphoneTrack.prints.count) in the microphone are also in the meeting track, so their repeated words are left out.")
+            }
+        }
         // The glossary's corrections fix names the recognizer consistently gets wrong.
         let glossary = Glossary.load()
-        let lines = TranscriptBuilder.build(micPhrases: mic, systemPhrases: system).map { line -> TranscriptLine in
+        let lines = TranscriptBuilder.build(micPhrases: mic, systemPhrases: system, voices: voices, room: room).map { line -> TranscriptLine in
             var fixed = line
             fixed.text = glossary.apply(to: line.text)
             return fixed
@@ -165,12 +198,16 @@ enum MeetingProcessor {
             }
         }
 
+        let named = MarkdownWriter.namingSpeakers(transcript, minutes?.speakers ?? [], strings: strings)
+        if let speakers = minutes?.speakers, named != transcript {
+            Log.info("Speakers named from the conversation: \(speakers.filter { !$0.name.isEmpty }.map { "\($0.label) → \($0.name)" }.joined(separator: ", ")).")
+        }
         let markdown = MarkdownWriter.render(
             title: MarkdownWriter.title(for: meta.startDate, locale: locale, strings: strings),
             strings: strings,
             minutes: minutes,
             failure: failure,
-            transcript: transcript,
+            transcript: named,
             warnings: warnings
         )
         try markdown.write(to: fileURL, atomically: true, encoding: .utf8)
@@ -191,6 +228,8 @@ enum MeetingProcessor {
 
     /// Reads an existing .md, sends its transcript to the AI again and rewrites the minutes part.
     static func regenerateMinutes(in fileURL: URL) async throws -> MinutesEngine {
+        let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Writing meeting minutes")
+        defer { ProcessInfo.processInfo.endActivity(awake) }
         let text = try String(contentsOf: fileURL, encoding: .utf8)
         guard let detected = MeetingLanguage.detect(in: text) else {
             throw MinutesError.invalidResponse("the file has no “Full Transcript” section")
@@ -209,7 +248,8 @@ enum MeetingProcessor {
         let minutes = try await MinutesGenerator.generate(
             transcript: transcript, context: "Meeting date: \(dateText).", locale: detected.locale, engine: engine, glossary: glossary.terms
         )
-        let markdown = MarkdownWriter.render(title: title, strings: strings, minutes: minutes, failure: nil, transcript: transcript, warnings: [])
+        let named = MarkdownWriter.namingSpeakers(transcript, minutes.speakers, strings: strings)
+        let markdown = MarkdownWriter.render(title: title, strings: strings, minutes: minutes, failure: nil, transcript: named, warnings: [])
         try markdown.write(to: fileURL, atomically: true, encoding: .utf8)
         return engine
     }

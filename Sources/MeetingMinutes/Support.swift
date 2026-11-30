@@ -100,6 +100,7 @@ final class Settings {
         defaults.register(defaults: [
             "playSounds": true,
             "keepAudio": false,
+            "separateVoices": true,
             "hotKeyPreset": 0,
             "onboardingDone": false,
             "minutesModel": "claude-opus-5-5",
@@ -123,6 +124,12 @@ final class Settings {
     var keepAudio: Bool {
         get { defaults.bool(forKey: "keepAudio") }
         set { defaults.set(newValue, forKey: "keepAudio") }
+    }
+
+    /// Tells the other people in the meeting apart by voice ("[Person 1]", "[Person 2]"), on this Mac.
+    var separateVoices: Bool {
+        get { defaults.bool(forKey: "separateVoices") }
+        set { defaults.set(newValue, forKey: "separateVoices") }
     }
 
     var hotKeyPreset: Int {

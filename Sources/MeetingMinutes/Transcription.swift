@@ -68,8 +68,10 @@ enum Transcription {
         let transcriber = makeTranscriber(locale: locale)
         let collector = Task { () throws -> [Phrase] in
             var phrases: [Phrase] = []
+            var recent: [String] = []
             for try await result in transcriber.results where result.isFinal {
-                let phrase = makePhrase(from: result)
+                var phrase = makePhrase(from: result)
+                phrase = Phrase(words: dropRepeatedTails(phrase.words, recent: &recent))
                 if !phrase.words.isEmpty { phrases.append(phrase) }
             }
             return phrases
@@ -112,6 +114,39 @@ enum Transcription {
                 words = [TimedWord(start: result.range.start.seconds, end: result.range.end.seconds, text: whole)]
             }
         }
-        return Phrase(words: words)
+        return Phrase(words: trimLeadingSilence(words))
+    }
+
+    /// Now and then the recognizer glues the end of a word said a few seconds earlier onto a
+    /// word, after a dot: "today..nings" (from "mornings").
+    /// The repeated tail is dropped. `recent` carries the last words across phrases.
+    static func dropRepeatedTails(_ words: [TimedWord], recent: inout [String]) -> [TimedWord] {
+        words.map { word in
+            defer {
+                recent.append(word.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+                if recent.count > 40 { recent.removeFirst(recent.count - 40) }
+            }
+            guard let match = word.text.firstMatch(of: #/^(\s*\S*?\p{L})\.{1,2}([\p{L}\p{N}][\p{L}\p{N}.,]{2,})$/#) else { return word }
+            let tail = String(match.2).lowercased()
+            let head = String(match.1)
+            let earlier = recent.map { $0.trimmingCharacters(in: CharacterSet.punctuationCharacters) }
+            guard earlier.contains(where: { $0.count > tail.count && $0.hasSuffix(tail) }) else { return word }
+            return TimedWord(start: word.start, end: word.end, text: head + ".")
+        }
+    }
+
+    /// The recognizer stretches the first word after a silence back over that silence ("Ótimo"
+    /// from 11.8 s to 13.3 s when it was said at 12.7 s). Left as is, a sentence is dated up to
+    /// ~2 s early, which can put it before what the other person said just before it. A word much
+    /// longer than the others has its start moved to its end minus a normal word length.
+    static func trimLeadingSilence(_ words: [TimedWord]) -> [TimedWord] {
+        let durations = words.map { $0.end - $0.start }.filter { $0 > 0 }.sorted()
+        guard !durations.isEmpty else { return words }
+        let typical = min(0.6, max(0.2, durations[durations.count / 2]))
+        let longest = max(0.7, typical * 2.5)
+        return words.map { word in
+            guard word.end - word.start > longest else { return word }
+            return TimedWord(start: word.end - typical * 1.5, end: word.end, text: word.text)
+        }
     }
 }

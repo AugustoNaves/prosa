@@ -21,6 +21,8 @@ struct MinutesStrings {
     let failure: String
     let emptyTranscript: String
     let warning: String
+    /// Label of one person told apart by voice in the meeting track; `%d` is their number.
+    var person = "Person %d"
 }
 
 /// The language spoken in the meetings. It drives three things:
@@ -93,7 +95,7 @@ enum MeetingLanguage {
         noTopics: "No topics identified.", noDecisions: "No decisions recorded.", noActionItems: "No action items agreed.",
         notGenerated: "(not generated)", toBeDefined: "TBD",
         failure: "The minutes were not generated (%@). The full transcript is below.",
-        emptyTranscript: "No speech was recognized in the recording.", warning: "Warning"
+        emptyTranscript: "No speech was recognized in the recording.", warning: "Warning", person: "Person %d"
     )
 
     private static let tables: [String: MinutesStrings] = [
@@ -105,7 +107,7 @@ enum MeetingLanguage {
             noTopics: "Nenhum tópico identificado.", noDecisions: "Nenhuma decisão registrada.", noActionItems: "Nenhuma tarefa combinada.",
             notGenerated: "(não gerado)", toBeDefined: "A definir",
             failure: "A ata não foi gerada (%@). A transcrição completa está abaixo.",
-            emptyTranscript: "Nenhuma fala foi reconhecida na gravação.", warning: "Aviso"
+            emptyTranscript: "Nenhuma fala foi reconhecida na gravação.", warning: "Aviso", person: "Pessoa %d"
         ),
         "es": MinutesStrings(
             title: "Acta de la Reunión", summary: "Resumen Ejecutivo", topics: "Principales Temas Tratados",
@@ -114,7 +116,7 @@ enum MeetingLanguage {
             noTopics: "No se identificaron temas.", noDecisions: "No se registraron decisiones.", noActionItems: "No se acordaron tareas.",
             notGenerated: "(no generado)", toBeDefined: "Por definir",
             failure: "El acta no se generó (%@). La transcripción completa está abajo.",
-            emptyTranscript: "No se reconoció ninguna voz en la grabación.", warning: "Aviso"
+            emptyTranscript: "No se reconoció ninguna voz en la grabación.", warning: "Aviso", person: "Persona %d"
         ),
         "fr": MinutesStrings(
             title: "Compte rendu de réunion", summary: "Résumé", topics: "Principaux sujets abordés",
@@ -123,7 +125,7 @@ enum MeetingLanguage {
             noTopics: "Aucun sujet identifié.", noDecisions: "Aucune décision enregistrée.", noActionItems: "Aucune action convenue.",
             notGenerated: "(non généré)", toBeDefined: "À définir",
             failure: "Le compte rendu n'a pas été généré (%@). La transcription complète figure ci-dessous.",
-            emptyTranscript: "Aucune parole n'a été reconnue dans l'enregistrement.", warning: "Avertissement"
+            emptyTranscript: "Aucune parole n'a été reconnue dans l'enregistrement.", warning: "Avertissement", person: "Personne %d"
         ),
         "de": MinutesStrings(
             title: "Besprechungsprotokoll", summary: "Zusammenfassung", topics: "Wichtigste Themen",
@@ -132,7 +134,7 @@ enum MeetingLanguage {
             noTopics: "Keine Themen erkannt.", noDecisions: "Keine Entscheidungen festgehalten.", noActionItems: "Keine Aufgaben vereinbart.",
             notGenerated: "(nicht erstellt)", toBeDefined: "Offen",
             failure: "Das Protokoll wurde nicht erstellt (%@). Das vollständige Transkript steht unten.",
-            emptyTranscript: "In der Aufnahme wurde keine Sprache erkannt.", warning: "Hinweis"
+            emptyTranscript: "In der Aufnahme wurde keine Sprache erkannt.", warning: "Hinweis", person: "Person %d"
         ),
         "it": MinutesStrings(
             title: "Verbale della riunione", summary: "Sintesi", topics: "Principali argomenti discussi",
@@ -141,7 +143,7 @@ enum MeetingLanguage {
             noTopics: "Nessun argomento individuato.", noDecisions: "Nessuna decisione registrata.", noActionItems: "Nessuna attività concordata.",
             notGenerated: "(non generato)", toBeDefined: "Da definire",
             failure: "Il verbale non è stato generato (%@). La trascrizione completa è qui sotto.",
-            emptyTranscript: "Nessun parlato riconosciuto nella registrazione.", warning: "Avviso"
+            emptyTranscript: "Nessun parlato riconosciuto nella registrazione.", warning: "Avviso", person: "Persona %d"
         ),
     ]
 }

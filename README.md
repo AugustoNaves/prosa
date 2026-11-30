@@ -159,7 +159,7 @@ The glossary is used by dictation and by the meeting minutes: corrections fix th
 ## Key Topics Discussed
 ## Decisions Made
 ## Next Steps / Action Items
-- [ ] Send the sales figures by Thursday. — **Owner:** Maria
+- [ ] Send the sales figures by Thursday. — **Owner:** Ana
 
 ---
 
@@ -208,6 +208,8 @@ You can also control it with links (macOS Shortcuts, Raycast, Stream Deck): `mee
 | Recording | Two separate tracks (`you.caf` and `meeting.caf`, 16 kHz mono), aligned to the system clock | Separate tracks = knowing who spoke without guessing |
 | Transcription | macOS 26 `SpeechAnalyzer` / `SpeechTranscriber`, on device | Free, private and fast: in testing, 16 minutes of audio in 6 seconds, using about 22 MB of memory in the app |
 | [You] vs. [Meeting] | Every sentence comes with per-word timing; both tracks are interleaved in time order | The conversation timeline stays correct |
+| Who is who in [Meeting] | Speaker diarization on the meeting track, on device: pyannote Community-1 converted to Core ML ([FluidAudio](https://github.com/FluidInference/FluidAudio)). With two or more voices, the lines become [Person 1], [Person 2]…, and the AI that writes the minutes puts the names it hears in the conversation in their place. The models (about 22 MB) are downloaded once from Hugging Face the first time; menu: “Tell Speakers Apart by Voice” | Runs on the Mac, so the audio is not sent anywhere |
+| People heard twice | If you are in a room that joins the call through another computer (or the call plays on speakers), your microphone hears the same people again. Microphone voices that sound like a voice of the meeting track and speak at the same moments are left out; what the call missed stays, under that person | The same speech is not repeated as [You] |
 | No duplicated echo | On speakers, the microphone also picks up the other people. Stretches of the microphone track that repeat, at the same moment, the words of the system track are dropped, as are stray words that leak from headphones while others talk | The same sentence never appears twice |
 | Minutes | Claude Code (`claude -p`), Antigravity (`agy -p`, Gemini) or the Claude API, always with the response validated by a JSON Schema | The `.md` format is always the same, whoever writes it |
 | Dictation | Global shortcut with key-down and key-up events. While speaking, a second `SpeechTranscriber` with `fastResults` + `volatileResults` in an analyzer of its own; its words are typed as Unicode keystrokes. At the end, the accurate transcription of the recording replaces them with the fewest keystrokes (delete back to the first difference, type the rest) | Partial results arrive about a second behind the voice only with `fastResults` and only in a separate analyzer (both tested); the accurate pass keeps the final text as good as before |
@@ -296,6 +298,19 @@ It shows the app's permissions, the meeting language, whether the speech model i
 
 ---
 
+### Measuring how well it does
+
+`Tests/Evaluation/evaluate.py` synthesizes speech with known text, runs it through the same code the app uses and reports, for dictation, the word error rate (raw, with the glossary, with the AI), names spelled right, how fast the first word appears and how fast the final text is ready; and, for meetings, the error rate per speaker, whether each line got the right speaker, echo lines and whether the minutes contain the expected decisions and tasks.
+
+```bash
+python3 Tests/Evaluation/evaluate.py          # on-device steps only
+python3 Tests/Evaluation/evaluate.py --ai     # also the AI chosen in the menu
+```
+
+Synthetic speech is easier than real people: add your own recordings to `Tests/Evaluation/real/` (see the README there) for more honest numbers.
+
+`Tests/Evaluation/compare_engines.py` runs the same audio through Apple's recognizer and Whisper (whisper.cpp, with and without the glossary as its prompt), to see whether Whisper could be the engine on Windows and Linux.
+
 ## 6. Update, reinstall and uninstall
 
 After changing the code (or pulling a new version), run `./scripts/install.sh` again. Because every build gets a new local signature, the installer resets the old permissions and the app asks for them again on launch (it is quick).
@@ -312,7 +327,8 @@ Your minutes in `~/Documents/Meeting Minutes` are not deleted.
 
 ## 7. Known limitations
 
-- **[Meeting] groups everyone else.** The app separates you from the others, but does not tell the other participants apart. The minutes use names when they come up in the conversation.
+- **The voices in your microphone are not told apart from each other.** If your Mac is the one computer for a whole room, everyone in the room is [You].
+- **Telling voices apart is automatic.** Two people with similar voices, or someone who speaks only a few words, can end up under the same number, and very short interjections go to whoever spoke around them. A person is only named when the conversation makes it clear (they are called by name, or introduce themselves); otherwise they stay [Person 2].
 - **Any sound your Mac plays counts as [Meeting]**, including a video or an alert playing during the recording.
 - **If you and someone else talk at the same time with speakers on**, some of your words may be dropped as echo. With headphones this does not happen.
 - Transcript timestamps are accurate to about one second.
@@ -342,7 +358,9 @@ Sources/MeetingMinutes/
   Recorder.swift                  Connects captures to tracks; pending recordings
   Transcription.swift             On-device transcription (SpeechAnalyzer)
   MeetingLanguage.swift           Meeting language and the translated headings of the minutes
-  TranscriptBuilder.swift         [You]/[Meeting], time order, echo removal
+  TranscriptBuilder.swift         [You]/[Meeting]/[Person N], time order, echo removal
+  VoiceSeparation.swift           Tells the people in the meeting track apart by voice (diarization)
+Vendor/FluidAudio/                FluidAudio 0.18.4 (Apache-2.0), trimmed to speaker diarization
   MinutesGenerator.swift          Minutes through Claude Code, Gemini (Antigravity) or the Claude API
   AIServices.swift                OpenAI, Gemini key, Ollama and other OpenAI-compatible services; their setup
   Processing.swift                From audio to .md; regenerate minutes from an .md
@@ -357,3 +375,5 @@ Sources/MeetingMinutes/
 ## License
 
 [MIT](LICENSE)
+
+Speaker diarization uses [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache-2.0, copy in `Vendor/FluidAudio`) and the [pyannote speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) models converted to Core ML by FluidInference ([speaker-diarization-coreml](https://huggingface.co/FluidInference/speaker-diarization-coreml)), licensed CC-BY-4.0.

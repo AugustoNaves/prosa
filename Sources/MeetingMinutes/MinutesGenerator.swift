@@ -7,14 +7,39 @@ struct Minutes: Codable {
         var owner: String
     }
 
+    /// Who a transcript label is, as the AI worked out from the conversation ("" when unclear).
+    struct SpeakerName: Codable {
+        var label: String
+        var name: String
+    }
+
     var summary: String
     var topics: [String]
     var decisions: [String]
     var actionItems: [ActionItem]
+    var speakers: [SpeakerName] = []
 
     enum CodingKeys: String, CodingKey {
-        case summary, topics, decisions
+        case summary, topics, decisions, speakers
         case actionItems = "action_items"
+    }
+
+    init(summary: String, topics: [String], decisions: [String], actionItems: [ActionItem], speakers: [SpeakerName] = []) {
+        self.summary = summary
+        self.topics = topics
+        self.decisions = decisions
+        self.actionItems = actionItems
+        self.speakers = speakers
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        summary = try c.decode(String.self, forKey: .summary)
+        topics = try c.decode([String].self, forKey: .topics)
+        decisions = try c.decode([String].self, forKey: .decisions)
+        actionItems = try c.decode([ActionItem].self, forKey: .actionItems)
+        // Older answers (and engines that drop unknown fields) have no speakers.
+        speakers = (try? c.decodeIfPresent([SpeakerName].self, forKey: .speakers)) ?? []
     }
 }
 
@@ -197,14 +222,19 @@ enum MinutesGenerator {
         You write concise, objective meeting minutes from an automatic transcript.
 
         About the transcript:
-        - Each line has a timestamp and a speaker label. [\(strings.you)] is the person who recorded the meeting. [\(strings.meeting)] groups everyone else on the call (it may be several people; use their names when they come up in the conversation).
-        - The transcript is automatic and may contain misrecognized words. Interpret them from context, without inventing facts.
+        - Each line has a timestamp and a speaker label. [\(strings.you)] is the person who recorded the meeting. [\(strings.meeting)] groups everyone else on the call (it may be several people). Other labels are single people told apart by their voice, numbered in order of appearance, or names already worked out. Telling voices apart is automatic and can be wrong for a few lines, or split one person into two numbers (then both get the same name).
+        - The transcript is automatic and may contain misrecognized words, names included. Interpret them from context, without inventing facts.
+
+        Who is who:
+        - Work out each speaker's name from the conversation: someone introduces themselves, is called by name and answers, or is addressed by name in a turn that replies to them ("Thanks, Ana" right after Ana's line).
+        - "\(strings.you)" is a label, not a name. In every text field, call the person who recorded by their name when you worked it out; otherwise write around it (for example "the team agreed") and never use "\(strings.you)" as if it were a name.
 
         What to produce:
         - summary: 2 to 5 sentences with the purpose of the meeting and the conclusion it reached.
         - topics: the main subjects discussed, one per item, as short sentences.
         - decisions: only what was actually decided or agreed. Empty list if nothing was decided.
-        - action_items: the actions agreed for after the meeting. In description, include the deadline when one was mentioned. In owner, use the person's name when it appears in the conversation, "\(strings.you)" when the person who recorded took the task, or "\(strings.toBeDefined)" when nobody was assigned. Empty list if there were no action items.
+        - action_items: the actions agreed for after the meeting. In description, include the deadline when one was mentioned. In owner, use the person's name; for the person who recorded, their name if you worked it out, otherwise "\(strings.you)"; "\(strings.toBeDefined)" when nobody was assigned. Empty list if there were no action items.
+        - speakers: one item for each speaker label in the transcript, with label exactly as written between the brackets (without them) and name: the person's first name as the conversation shows it (with the glossary spelling when it is there). Leave name empty when you are not sure, and for a label that clearly covers more than one person (two people talk to each other under it, or several voices take turns). A wrong name is worse than none.
 
         Use only what is in the transcript. Write every text field in \(language), without Markdown formatting.
         \(glossaryInstruction(glossary))
@@ -237,8 +267,20 @@ enum MinutesGenerator {
                     "additionalProperties": false,
                 ],
             ],
+            "speakers": [
+                "type": "array",
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "label": ["type": "string"],
+                        "name": ["type": "string"],
+                    ],
+                    "required": ["label", "name"],
+                    "additionalProperties": false,
+                ],
+            ],
         ],
-        "required": ["summary", "topics", "decisions", "action_items"],
+        "required": ["summary", "topics", "decisions", "action_items", "speakers"],
         "additionalProperties": false,
     ]
 
