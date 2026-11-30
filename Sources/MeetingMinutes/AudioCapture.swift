@@ -478,6 +478,9 @@ final class MicrophoneCapture {
         }
         guard let device = chosen?.id ?? AudioDevices.defaultInputID() else { throw RecorderError.noMicrophone }
         usingChosenDevice = chosen != nil
+        if let chosen, let system = AudioDevices.defaultInputID(), system != chosen.id {
+            Log.info("Microphone: using “\(chosen.name)”, chosen in the menu, instead of the system's “\(AudioDevices.name(of: system) ?? "default")”.")
+        }
         _deviceName = chosen?.name ?? AudioDevices.name(of: device) ?? "default microphone"
 
         guard let stream = AudioDevices.inputStreams(device).first,
@@ -615,19 +618,39 @@ enum MicrophoneTester {
             Log.error("Microphone test: \(error.localizedDescription)")
             return nil
         }
+        // A Bluetooth headset sends pure digital silence for a second or two while it switches to
+        // call mode: the test window only starts once real sound arrives (waiting up to 4 s).
+        let opened = Date()
+        while Date().timeIntervalSince(opened) < 4, !levels.all.contains(where: { $0 > digitalSilence }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let waited = Date().timeIntervalSince(opened)
         try? await Task.sleep(for: .seconds(seconds))
         let name = capture.deviceName
         capture.stop()
-        let sorted = levels.all.sorted()
-        guard sorted.count > 4 else { return Result(heardVoice: false, deviceName: name, loudDB: -140, quietDB: -140) }
+        let result = judge(levels.all, deviceName: name)
+        Log.info(String(format: "Microphone test on “%@”: loud %.0f dB, background %.0f dB%@ → %@.", name, result.loudDB, result.quietDB,
+                        waited > 0.5 ? String(format: " (sound arrived after %.1f s)", waited) : "", result.heardVoice ? "voice" : "no voice"))
+        return result
+    }
+
+    /// Below this a buffer is digital silence (a headset switching modes or gating its microphone),
+    /// not the hiss of a real microphone.
+    static let digitalSilence = -110.0
+
+    static func judge(_ values: [Double], deviceName: String) -> Result {
+        // Digital silence says nothing about the voice: headsets with noise cancelling send it
+        // between words, so it would make the background look far quieter than it is.
+        let sorted = values.filter { $0 > digitalSilence }.sorted()
+        guard sorted.count > 4 else { return Result(heardVoice: false, deviceName: deviceName, loudDB: -140, quietDB: -140) }
         let loud = sorted[Int(Double(sorted.count - 1) * 0.95)]
         let quiet = sorted[Int(Double(sorted.count - 1) * 0.10)]
-        // Speech = moments well above the background noise and loud enough to be a voice.
-        // Calibrated on real recordings: the "External Microphone" of headphones without a mic
-        // sits around -42 to -44 dB of pure hiss; normal speech on a Mac's microphone is above -35 dB.
-        let heard = loud > -38 && loud - quiet > 12
-        Log.info(String(format: "Microphone test on “%@”: loud %.0f dB, background %.0f dB → %@.", name, loud, quiet, heard ? "voice" : "no voice"))
-        return Result(heardVoice: heard, deviceName: name, loudDB: loud, quietDB: quiet)
+        // Speech = moments well above the background noise. The "External Microphone" of headphones
+        // without a mic is pure hiss around -42 to -44 dB, loud and quiet a few dB apart; a headset
+        // microphone has a much quieter background (around -68 dB) and a voice 20 dB or more above it,
+        // so the bar is relative, with a low absolute floor that only rules out near silence.
+        let heard = loud > -55 && loud - quiet > 12
+        return Result(heardVoice: heard, deviceName: deviceName, loudDB: loud, quietDB: quiet)
     }
 }
 

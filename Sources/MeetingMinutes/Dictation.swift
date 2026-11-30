@@ -122,11 +122,30 @@ let syntheticEventMarker: Int64 = 0x4D4D_444B // 'MMDK'
 enum KeyTyper {
     /// When this app last sent keystrokes (used to tell them apart from the person's).
     nonisolated(unsafe) static var lastSent = Date.distantPast
+    /// Key presses this app sent that the keyboard watcher has not seen yet. The app being typed
+    /// into can take seconds to work through a long run of keys, and the watcher only sees them
+    /// as it does, so a time window alone would mistake our own late keys for the person's.
+    nonisolated(unsafe) static var unseenKeyDowns = 0
+
+    /// Keys this app sends: letters (as Unicode, key code 0), V (⌘V), ⌫ and ←.
+    static let ownKeyCodes: Set<UInt16> = [0, 9, 51, 123]
+
+    /// Called by the keyboard watcher for every key press: true if it is one this app sent.
+    static func isOwn(_ event: NSEvent) -> Bool {
+        let marked = event.cgEvent?.getIntegerValueField(.eventSourceUserData) == syntheticEventMarker
+        if Date().timeIntervalSince(lastSent) > 5 { unseenKeyDowns = 0 } // nothing of ours is still on its way
+        if (marked || ownKeyCodes.contains(event.keyCode)) && unseenKeyDowns > 0 {
+            unseenKeyDowns -= 1
+            return true
+        }
+        return marked || (ownKeyCodes.contains(event.keyCode) && Date().timeIntervalSince(lastSent) < 0.35)
+    }
 
     /// Types text character by character (as Unicode, so accents and emoji work with any
     /// keyboard layout). Line breaks become spaces: a typed line break can send a message.
     static func type(_ text: String) {
         lastSent = Date()
+        unseenKeyDowns += text.count
         let source = CGEventSource(stateID: .privateState)
         for character in text {
             var units = Array((character.isNewline ? " " : String(character)).utf16)
@@ -143,6 +162,7 @@ enum KeyTyper {
     static func backspace(_ count: Int) {
         guard count > 0 else { return }
         lastSent = Date()
+        unseenKeyDowns += count
         let source = CGEventSource(stateID: .privateState)
         for _ in 0..<count {
             for keyDown in [true, false] {
@@ -158,6 +178,7 @@ enum KeyTyper {
     static func selectBackward(_ count: Int) {
         guard count > 0 else { return }
         lastSent = Date()
+        unseenKeyDowns += count
         let source = CGEventSource(stateID: .privateState)
         for _ in 0..<count {
             for keyDown in [true, false] {
@@ -166,6 +187,18 @@ enum KeyTyper {
                 event.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
                 event.post(tap: .cgSessionEventTap)
             }
+        }
+    }
+
+    /// Sends Return (with the modifiers the person used, e.g. ⇧ for a new line).
+    static func pressReturn(flags: CGEventFlags) {
+        lastSent = Date()
+        let source = CGEventSource(stateID: .privateState)
+        for keyDown in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Return), keyDown: keyDown) else { continue }
+            event.flags = flags.intersection([.maskShift, .maskCommand, .maskAlternate, .maskControl])
+            event.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
+            event.post(tap: .cgSessionEventTap)
         }
     }
 
@@ -235,6 +268,71 @@ enum FocusInspector {
     }
 }
 
+/// While a dictation types live, holds back Return: the dictation ends, the final text is put in
+/// place, and only then is Return sent. Without this, Return would send a message with the live
+/// text (not yet corrected) and whatever was said next would go nowhere.
+@MainActor
+final class ReturnInterceptor {
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    private var shouldIntercept: () -> Bool = { false }
+    private var onReturn: (CGEventFlags) -> Void = { _ in }
+
+    func start(when shouldIntercept: @escaping () -> Bool, onReturn: @escaping (CGEventFlags) -> Void) {
+        stop()
+        self.shouldIntercept = shouldIntercept
+        self.onReturn = onReturn
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue),
+            callback: { _, type, event, refcon in
+                guard let refcon else { return Unmanaged.passUnretained(event) }
+                let interceptor = Unmanaged<ReturnInterceptor>.fromOpaque(refcon).takeUnretainedValue()
+                let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+                let ours = event.getIntegerValueField(.eventSourceUserData) == syntheticEventMarker
+                let flags = event.flags
+                let swallow = MainActor.assumeIsolated {
+                    interceptor.shouldSwallow(type: type, keyCode: keyCode, ours: ours, flags: flags)
+                }
+                return swallow ? nil : Unmanaged.passUnretained(event)
+            },
+            userInfo: me
+        ) else {
+            Log.info("Dictation: Return cannot be held back (no permission), so it works as usual.")
+            return
+        }
+        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        self.tap = tap
+        self.source = source
+    }
+
+    func stop() {
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        tap = nil
+        source = nil
+    }
+
+    private func shouldSwallow(type: CGEventType, keyCode: Int64, ours: Bool, flags: CGEventFlags) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return false
+        }
+        guard type == .keyDown, !ours, keyCode == Int64(kVK_Return) || keyCode == Int64(kVK_ANSI_KeypadEnter),
+              shouldIntercept()
+        else { return false }
+        let onReturn = self.onReturn
+        DispatchQueue.main.async { onReturn(flags) }
+        return true
+    }
+}
+
 /// Types a dictation into the app while it is spoken, and corrects it in place when the final
 /// text arrives: it only ever changes characters it typed itself, and stops touching the text as
 /// soon as the person clicks, types or switches apps.
@@ -263,18 +361,20 @@ final class LiveTyper {
 
     init() {
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == syntheticEventMarker { return }
-            // Keys this app itself sends (letters, ⌫, ⇧←, ⌘V) right after sending them.
-            if event.type == .keyDown, [0, 9, 51, 123].contains(event.keyCode), Date().timeIntervalSince(KeyTyper.lastSent) < 0.35 { return }
+            if event.type == .keyDown, KeyTyper.isOwn(event) { return }
             let reason = event.type == .keyDown ? "you pressed a key" : "you clicked"
             MainActor.assumeIsolated { self?.stopTyping(reason) }
         }
     }
 
+    /// Called once when the person types, clicks or switches apps.
+    var onInterrupt: (@MainActor @Sendable () -> Void)?
+
     private func stopTyping(_ reason: String) {
         guard !interrupted else { return }
         interrupted = true
         Log.info("Dictation: \(reason), so the text typed so far is left alone.")
+        if let onInterrupt { DispatchQueue.main.async(execute: onInterrupt) }
     }
 
     /// Ends live typing and gives the clipboard back (if a correction used it).
@@ -303,12 +403,32 @@ final class LiveTyper {
     func append(stableFrom live: String, includingLastWord: Bool = false) {
         guard mayType else { return }
         let clean = live.replacingOccurrences(of: "\n", with: " ")
-        let words = includingLastWord ? clean.split(whereSeparator: \.isWhitespace) : Self.settledWords(clean)
+        let all = clean.split(whereSeparator: \.isWhitespace)
+        let words: [Substring]
+        if includingLastWord {
+            // A pause: the live text has stayed the same long enough to trust all of it.
+            words = all
+        } else {
+            // A word is typed only once two live results in a row agree on it (and it is not the
+            // last one, still being said): the recognizer often revises a word right after it
+            // shows it ("keyboa" → "keyboard"), and a typed word is only fixed at the end.
+            words = Self.agreedWords(previous: previousLive, current: all)
+            previousLive = all
+        }
         guard words.count > typedWords else { return }
         let addition = (typed.isEmpty ? "" : " ") + words[typedWords...].joined(separator: " ")
         KeyTyper.type(addition)
         typed += addition
         typedWords = words.count
+    }
+
+    private var previousLive: [Substring] = []
+
+    /// The leading words two consecutive live results agree on, never including the current
+    /// last word.
+    nonisolated static func agreedWords(previous: [Substring], current: [Substring]) -> [Substring] {
+        let common = zip(previous, current).prefix { $0 == $1 }.count
+        return Array(current.prefix(min(common, max(0, current.count - 1))))
     }
 
     /// Brings the typed text to `target` (keys must be released): only the part that differs is
@@ -429,6 +549,7 @@ enum TextInserter {
 
     static func pressCommandV() {
         KeyTyper.lastSent = Date()
+        KeyTyper.unseenKeyDowns += 1
         let source = CGEventSource(stateID: .privateState)
         let key = CGKeyCode(kVK_ANSI_V)
         for keyDown in [true, false] {
@@ -447,6 +568,29 @@ enum TextInserter {
 final class LevelMeter: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Float = 0
+    private var startedAt = Date()
+    private var firstSound: Date?
+    private var floor: Double = 0
+    private var lastVoice = Date()
+
+    /// Called when a dictation starts.
+    func reset() {
+        lock.lock(); value = 0; startedAt = Date(); firstSound = nil; floor = 0; lastVoice = Date(); lock.unlock()
+    }
+
+    /// How long the microphone sent only digital silence (a Bluetooth headset switching to call
+    /// mode): nil if no sound arrived at all.
+    var soundDelay: TimeInterval? {
+        lock.lock(); defer { lock.unlock() }
+        return firstSound.map { $0.timeIntervalSince(startedAt) }
+    }
+
+    /// How long the voice has been quiet: the recognizer only revises its live text about once a
+    /// second, so a pause in the text alone does not mean the person paused.
+    var quietFor: TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        return Date().timeIntervalSince(lastVoice)
+    }
 
     func update(_ buffer: AVAudioPCMBuffer) {
         guard let data = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
@@ -456,7 +600,15 @@ final class LevelMeter: @unchecked Sendable {
         let db = 20 * log10(max(sqrt(sum / Float(samples)), 1e-7))
         // -55 dB (silence) → 0, -18 dB (normal speech up close) → 1.
         let level = min(1, max(0, (db + 55) / 37))
-        lock.lock(); value = level; lock.unlock()
+        lock.lock()
+        value = level
+        if firstSound == nil, Double(db) > MicrophoneTester.digitalSilence { firstSound = Date() }
+        // Background level: follows quiet moments at once and rises slowly (about 3 dB a second),
+        // so it settles on the room's noise. A voice is well above it.
+        let decibels = Double(db)
+        floor = floor == 0 ? decibels : min(decibels, floor + 0.03)
+        if decibels > floor + 12, decibels > MicrophoneTester.digitalSilence { lastVoice = Date() }
+        lock.unlock()
     }
 
     var current: Float {
@@ -641,6 +793,9 @@ final class DictationController {
     private var typer: LiveTyper?
     private let hud = DictationHUD()
     private let meter = LevelMeter()
+    private let returnKey = ReturnInterceptor()
+    /// Return was pressed during the dictation: send it once the final text is in place.
+    private var sendAfterFinish: CGEventFlags?
     private var pressDate: Date?
     private var limitTimer: Timer?
     private var pauseTimer: Timer?
@@ -702,6 +857,7 @@ final class DictationController {
         let quickLive = typeLive ? LiveTranscriber(quick: true) : nil
         let accurate = LiveTranscriber(quick: false)
         let meter = self.meter
+        meter.reset()
         do {
             let folder = Paths.appSupport.appendingPathComponent("Dictation", isDirectory: true)
             try Paths.ensure(folder)
@@ -732,6 +888,22 @@ final class DictationController {
         self.quickLive = quickLive
         self.accurate = accurate
         typer = typeLive ? LiveTyper() : nil
+        sendAfterFinish = nil
+        if let typer {
+            // Typing or clicking ends the dictation at once (the microphone goes off), so it never
+            // keeps listening without anything being typed.
+            typer.onInterrupt = {
+                guard controller.state == .listening else { return }
+                Log.info("Dictation: ended because you typed, clicked or switched apps.")
+                controller.stop()
+            }
+            returnKey.start(when: { controller.state == .listening && controller.typer?.interrupted == false }) { flags in
+                guard controller.state == .listening else { return }
+                Log.info("Dictation: Return pressed, so it finishes, puts the final text in place, then sends Return.")
+                controller.sendAfterFinish = flags
+                controller.stop()
+            }
+        }
         lastLive = ""
         state = .listening
         handsFree = false
@@ -763,9 +935,14 @@ final class DictationController {
         typer.append(stableFrom: corrected)
         pauseTimer?.invalidate()
         let controller = self
-        let timer = Timer(timeInterval: Self.pauseFlush, repeats: false) { _ in
+        let updatedAt = Date()
+        let meter = self.meter
+        // The last word is typed when the text has not changed for a while AND the voice is quiet.
+        let timer = Timer(timeInterval: 0.15, repeats: true) { timer in
             MainActor.assumeIsolated {
-                guard controller.state == .listening, let typer = controller.typer else { return }
+                guard controller.state == .listening, let typer = controller.typer else { timer.invalidate(); return }
+                guard Date().timeIntervalSince(updatedAt) >= Self.pauseFlush, meter.quietFor >= Self.pauseFlush else { return }
+                timer.invalidate()
                 typer.append(stableFrom: controller.lastLive, includingLastWord: true)
             }
         }
@@ -776,6 +953,7 @@ final class DictationController {
     private func stop() {
         guard state == .listening, let capture, let writer else { return }
         let stoppedAt = Date()
+        returnKey.stop()
         limitTimer?.invalidate()
         limitTimer = nil
         pauseTimer?.invalidate()
@@ -791,6 +969,11 @@ final class DictationController {
         state = .finishing
         step = "Writing…"
         Log.info(String(format: "Dictation stopped after %.1f s (%@).", stoppedAt.timeIntervalSince(pressDate ?? stoppedAt), handsFree ? "hands-free" : "held"))
+        if let delay = meter.soundDelay {
+            if delay > 0.3 { Log.info(String(format: "Dictation: the microphone only sent sound after %.1f s (words said before that are lost).", delay)) }
+        } else {
+            Log.info("Dictation: the microphone sent only digital silence.")
+        }
         hud.show(.writing)
         onChange?()
 
@@ -814,7 +997,6 @@ final class DictationController {
     private func finish(raw: String, note: String?, app: String?, stoppedAt: Date) async {
         let typer = self.typer
         self.typer = nil
-        let wasHandsFree = handsFree
         let cleanUp = Settings.shared.dictationCleanUp
 
         guard !raw.isEmpty else {
@@ -826,11 +1008,12 @@ final class DictationController {
             }
             // Nothing recognized: take back anything typed live.
             if let typer, !typer.typed.isEmpty {
-                if !wasHandsFree { await KeyTyper.waitForModifiersReleased(timeout: 0.5) }
+                await KeyTyper.waitForModifiersReleased(timeout: 1.0)
                 typer.replace(with: "")
             }
             typer?.stop()
             ready()
+            await sendReturnIfAsked()
             return
         }
 
@@ -839,14 +1022,18 @@ final class DictationController {
         var finalText = corrected
 
         if let typer {
-            if !wasHandsFree { await KeyTyper.waitForModifiersReleased(timeout: 0.5) }
+            await KeyTyper.waitForModifiersReleased(timeout: 1.0)
             delivery = typer.replace(with: corrected) ? .typed : .leftAlone
             if delivery == .leftAlone {
                 Log.info("Dictation: the text was left as you edited it.")
             }
             Log.info(String(format: "Dictation: %d words in place %.2f s after stopping.", corrected.split(separator: " ").count, Date().timeIntervalSince(stoppedAt)))
             ready()
-            if delivery == .typed && cleanUp {
+            if sendAfterFinish != nil {
+                // The message is being sent: no AI clean-up afterwards.
+                typer.stop()
+                await sendReturnIfAsked()
+            } else if delivery == .typed && cleanUp {
                 polishInBackground(raw: raw, corrected: corrected, typer: typer, app: app)
             } else {
                 typer.stop()
@@ -858,7 +1045,7 @@ final class DictationController {
                 let outcome = await DictationPipeline.polish(raw: raw, corrected: corrected)
                 finalText = outcome.text
             }
-            if !wasHandsFree { await KeyTyper.waitForModifiersReleased(timeout: 0.5) }
+            await KeyTyper.waitForModifiersReleased(timeout: 1.0)
             delivery = TextInserter.insert(finalText) ? .typed : .copied
             ready()
         }
@@ -888,6 +1075,16 @@ final class DictationController {
                 Log.info("Dictation: AI clean-up skipped (you typed, clicked or switched apps).")
             }
         }
+    }
+
+    /// Sends the Return held back during the dictation, a moment after the final text was put in
+    /// place (so the app has handled the paste first).
+    private func sendReturnIfAsked() async {
+        guard let flags = sendAfterFinish else { return }
+        sendAfterFinish = nil
+        try? await Task.sleep(for: .milliseconds(150))
+        KeyTyper.pressReturn(flags: flags)
+        Log.info("Dictation: Return sent.")
     }
 
     /// Back to idle, ready for the next dictation (started right away if the shortcut was
