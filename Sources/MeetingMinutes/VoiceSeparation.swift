@@ -7,6 +7,22 @@ import FluidAudio
 /// The models (about 22 MB) are downloaded once from Hugging Face, the first time they are
 /// needed, into ~/Library/Application Support/FluidAudio. The audio never leaves the Mac.
 enum VoiceSeparation {
+    /// Loads (and, the first time, downloads) the models once, even when both tracks ask together:
+    /// two downloads into the same folder would get in each other's way.
+    private actor Models {
+        static let shared = Models()
+        private var loading: Task<OfflineDiarizerModels, Error>?
+
+        func load() async throws -> OfflineDiarizerModels {
+            if let loading { return try await loading.value }
+            let task = Task { try await OfflineDiarizerModels.load() }
+            loading = task
+            // Not kept after use: the models are only needed while a meeting is processed.
+            defer { loading = nil }
+            return try await task.value
+        }
+    }
+
     /// The voices of one track: who spoke when, and what each voice sounds like.
     struct Track {
         let turns: [VoiceTurn]
@@ -21,7 +37,7 @@ enum VoiceSeparation {
         let started = Date()
         do {
             let manager = OfflineDiarizerManager()
-            try await manager.prepareModels()
+            manager.initialize(models: try await Models.shared.load())
             let result = try await manager.process(fileURL)
             let segments = result.segments.map { (start: Double($0.startTimeSeconds), end: Double($0.endTimeSeconds), speaker: $0.speakerId) }
             let turns = number(segments)

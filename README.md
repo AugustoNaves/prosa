@@ -190,6 +190,7 @@ The headings and the `[You]` / `[Meeting]` labels follow the meeting language (b
 | Change Minutes Folder… | Saves the minutes somewhere else |
 | Sound on Start and Stop | Turns the confirmation sounds on or off |
 | Keep Meeting Audio | Also saves the audio in `Audio/` inside the minutes folder (`.m4a`, about 15 MB per hour). A recording where almost nothing was recognized is always kept, even with this off |
+| Tell Speakers Apart by Voice | Splits the other people in the meeting by voice and leaves out what the microphone repeats (on by default) |
 | Open at Login | Opens the app when you log in |
 | Check Permissions… | Repeats the first-launch setup |
 | Show Log | Opens `~/Library/Logs/MeetingMinutes.log` |
@@ -244,6 +245,7 @@ Estimate for **one hour of meeting** (about 15,000 transcript tokens): Opus ≈ 
 - **The audio never leaves your Mac.** Transcription is done by macOS itself, offline.
 - Only the transcript **text** is sent to write the minutes: to Anthropic (Claude Code or API) or to Google (Gemini through Antigravity), depending on your choice in the menu, under the terms of the account you use.
 - Raw audio is deleted once the minutes are saved, unless you turn on "Keep Meeting Audio" or almost nothing was recognized in a long recording (then it is kept in `Audio/`, so a meeting is never lost to a recording problem).
+- **Telling speakers apart** also runs on your Mac. The voices are compared only while a meeting is processed and nothing about them is saved. The models (about 22 MB) are downloaded once from Hugging Face; without them, the meeting track stays as one.
 - **Dictation:** the audio never leaves your Mac either. The text goes to the AI only while **Clean Up Text with AI** is on.
 - The last 300 dictations are kept on your Mac (`~/Library/Application Support/MeetingMinutes/dictations.jsonl`) for the glossary. When the glossary learns, recent dictations and minutes are sent to the AI you chose. Turn off **Learn Glossary Automatically** to stop that.
 - The AI only gets text, and no AI can run anything on your Mac: Claude Code is called with no tools, and Antigravity in plan mode inside its sandbox, so instructions spoken in a meeting cannot make them act.
