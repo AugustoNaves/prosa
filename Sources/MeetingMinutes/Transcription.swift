@@ -68,8 +68,10 @@ enum Transcription {
         let transcriber = makeTranscriber(locale: locale)
         let collector = Task { () throws -> [Phrase] in
             var phrases: [Phrase] = []
+            var recent: [String] = []
             for try await result in transcriber.results where result.isFinal {
-                let phrase = makePhrase(from: result)
+                var phrase = makePhrase(from: result)
+                phrase = Phrase(words: dropRepeatedTails(phrase.words, recent: &recent))
                 if !phrase.words.isEmpty { phrases.append(phrase) }
             }
             return phrases
@@ -113,6 +115,24 @@ enum Transcription {
             }
         }
         return Phrase(words: trimLeadingSilence(words))
+    }
+
+    /// Now and then the recognizer glues the end of a word said a few seconds earlier onto a
+    /// word, after a dot: "today..nings" (from "mornings").
+    /// The repeated tail is dropped. `recent` carries the last words across phrases.
+    static func dropRepeatedTails(_ words: [TimedWord], recent: inout [String]) -> [TimedWord] {
+        words.map { word in
+            defer {
+                recent.append(word.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+                if recent.count > 40 { recent.removeFirst(recent.count - 40) }
+            }
+            guard let match = word.text.firstMatch(of: #/^(\s*\S*?\p{L})\.{1,2}([\p{L}\p{N}][\p{L}\p{N}.,]{2,})$/#) else { return word }
+            let tail = String(match.2).lowercased()
+            let head = String(match.1)
+            let earlier = recent.map { $0.trimmingCharacters(in: CharacterSet.punctuationCharacters) }
+            guard earlier.contains(where: { $0.count > tail.count && $0.hasSuffix(tail) }) else { return word }
+            return TimedWord(start: word.start, end: word.end, text: head + ".")
+        }
     }
 
     /// The recognizer stretches the first word after a silence back over that silence ("Ótimo"

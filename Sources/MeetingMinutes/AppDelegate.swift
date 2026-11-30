@@ -466,6 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Change Minutes Folder…", #selector(changeMinutesFolder)))
         menu.addItem(toggle("Sound on Start and Stop", Settings.shared.playSounds, #selector(toggleSounds)))
         menu.addItem(toggle("Keep Meeting Audio", Settings.shared.keepAudio, #selector(toggleKeepAudio)))
+        menu.addItem(toggle("Tell Speakers Apart by Voice", Settings.shared.separateVoices, #selector(toggleSeparateVoices)))
         menu.addItem(toggle("Open at Login", LoginItem.isEnabled, #selector(toggleLoginItem)))
         let permissions = item("Check Permissions…", #selector(runOnboardingFromMenu))
         permissions.isEnabled = !onboardingRunning && !recorder.isRecording
@@ -987,6 +988,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleSounds() { Settings.shared.playSounds.toggle() }
     @objc private func toggleKeepAudio() { Settings.shared.keepAudio.toggle() }
+    @objc private func toggleSeparateVoices() { Settings.shared.separateVoices.toggle() }
     @objc private func toggleLoginItem() { LoginItem.set(enabled: !LoginItem.isEnabled) }
     @objc private func runOnboardingFromMenu() { runOnboarding() }
     @objc private func openLog() { NSWorkspace.shared.open(Log.fileURL) }

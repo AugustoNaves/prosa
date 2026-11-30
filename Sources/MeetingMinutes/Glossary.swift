@@ -127,7 +127,7 @@ struct Glossary: Equatable {
 
     /// Applies the corrections (whole words only, ignoring case and accents), then restores the
     /// exact spelling of terms written in an unusual way ("github" → "GitHub", "nasa" → "NASA").
-    /// Ordinary capitalized words ("Meta", "Joana") are left alone: they may be common words too.
+    /// Ordinary capitalized words ("Monday", "Anna") are left alone: they may be common words too.
     func apply(to text: String) -> String {
         var result = text
         for correction in corrections.sorted(by: { $0.heard.count > $1.heard.count }) {
@@ -139,7 +139,7 @@ struct Glossary: Equatable {
         return result
     }
 
-    /// True for "GitHub", "NASA", "TypeScript", "K8s", "iPhone"; false for "Joana" or "Grants".
+    /// True for "GitHub", "NASA", "TypeScript", "K8s", "iPhone"; false for "Anna" or "Monday".
     static func hasDistinctSpelling(_ term: String) -> Bool {
         let letters = term.filter(\.isLetter)
         guard letters.count >= 2 else { return false }

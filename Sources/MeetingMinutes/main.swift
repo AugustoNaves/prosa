@@ -24,6 +24,8 @@ enum CommandLineMode {
             return blocking { try await transcribe(URL(fileURLWithPath: args[1])) }
         case "--process" where args.count >= 2:
             return blocking { try await process(URL(fileURLWithPath: args[1])) }
+        case "--voices" where args.count >= 2:
+            return blocking { await voices(args.dropFirst().prefix(2).map { URL(fileURLWithPath: $0) }) }
         case "--regenerate" where args.count >= 2:
             return blocking { try await regenerate(URL(fileURLWithPath: args[1])) }
         case "--dictate" where args.count >= 2:
@@ -38,6 +40,7 @@ enum CommandLineMode {
               --diagnose               show permissions, speech model and minutes writer
               --transcribe <audio>     transcribe an audio file and print the result
               --process <folder>       write the minutes for a kept recording (folder with meta.json)
+              --voices <audio> [audio] tell the voices apart (JSON), to compare two tracks
               --regenerate <file.md>   rewrite the minutes of an .md from its transcript
               --dictate <audio>        run dictation on an audio file and print the text (nothing is typed)
               --dictate-live <audio>   play an audio file into live dictation at real speed and show
@@ -90,9 +93,26 @@ enum CommandLineMode {
         try await Transcription.ensureModel()
         let start = Date()
         let phrases = try await Transcription.transcribe(fileURL: url, locale: MeetingLanguage.locale)
+        if ProcessInfo.processInfo.environment["PROSA_DUMP_WORDS"] != nil {
+            for phrase in phrases {
+                print(phrase.words.map { String(format: "[%.2f-%.2f]%@", $0.start, $0.end, $0.text) }.joined(separator: "|"))
+            }
+        }
         let lines = TranscriptBuilder.build(micPhrases: phrases, systemPhrases: [])
         print(TranscriptBuilder.markdown(lines, strings: MeetingLanguage.strings))
         print(String(format: "\n(%.1f s)", Date().timeIntervalSince(start)))
+    }
+
+    private static func voices(_ files: [URL]) async {
+        var out: [[String: Any]] = []
+        for file in files {
+            let track = await VoiceSeparation.voices(in: file, track: "given")
+            out.append([
+                "turns": (track?.turns ?? []).map { [$0.start, $0.end, Double($0.person)] },
+                "prints": Dictionary(uniqueKeysWithValues: (track?.prints ?? [:]).map { (String($0.key), $0.value.map(Double.init)) }),
+            ])
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: out) { print(String(decoding: data, as: UTF8.self)) }
     }
 
     private static func process(_ directory: URL) async throws {
@@ -130,13 +150,16 @@ enum CommandLineMode {
             var text = ""
             var words = 0
             var live = ""
+            var previous: [Substring] = []
             var lastUpdate = Date()
             let lock = NSLock()
             func current() -> String { lock.lock(); defer { lock.unlock() }; return text }
             /// Same rule as LiveTyper.append.
             func append(_ live: String, includingLastWord: Bool, at start: Date) {
                 lock.lock(); defer { lock.unlock() }
-                let words = includingLastWord ? live.split(whereSeparator: \.isWhitespace) : LiveTyper.settledWords(live)
+                let all = live.split(whereSeparator: \.isWhitespace)
+                let words: [Substring]
+                if includingLastWord { words = all } else { words = LiveTyper.agreedWords(previous: previous, current: all); previous = all }
                 guard words.count > self.words else { return }
                 let addition = (text.isEmpty ? "" : " ") + words[self.words...].joined(separator: " ")
                 print(String(format: "%5.1fs  types: “%@”%@", Date().timeIntervalSince(start), addition, includingLastWord ? "  (pause)" : ""))
@@ -150,6 +173,8 @@ enum CommandLineMode {
             }
         }
         let typed = Typed()
+        let meter = LevelMeter()
+        meter.reset()
         quick.onText = { (text: String) in
             let corrected = Glossary.load().apply(to: text)
             typed.update(corrected)
@@ -163,7 +188,8 @@ enum CommandLineMode {
             try file.read(into: buffer, frameCount: chunk)
             quick.append(buffer)
             accurate.append(buffer)
-            if let live = typed.pauseCheck() { typed.append(live, includingLastWord: true, at: start) }
+            meter.update(buffer)
+            if meter.quietFor >= DictationController.pauseFlush, let live = typed.pauseCheck() { typed.append(live, includingLastWord: true, at: start) }
             try await Task.sleep(for: .milliseconds(100))
         }
         let stoppedAt = Date()
