@@ -1,10 +1,9 @@
 # Glossary
 
 ## Terms
-- Nubank
-- iFood
+- GitHub
+- TypeScript
 - Kubernetes
-- Jira
 - Joana
 - Thiago
 
