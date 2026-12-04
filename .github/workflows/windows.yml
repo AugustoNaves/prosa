@@ -107,6 +107,25 @@ jobs:
           Get-Content SHA256SUMS.txt
           Pop-Location
 
+      # The check must refuse a planted path (in each form) and accept a clean file.
+      - name: The local-folder check works
+        run: |
+          New-Item -ItemType Directory -Force selftest | Out-Null
+          $forms = @($env:USERPROFILE, $env:USERPROFILE.Replace('\', '\\'), $env:USERPROFILE.Replace('\', '/').ToUpper())
+          $i = 0
+          foreach ($f in $forms) {
+            foreach ($enc in @([Text.Encoding]::UTF8, [Text.Encoding]::Unicode)) {
+              $i++
+              [IO.File]::WriteAllBytes("selftest\planted$i.bin", [byte[]](1,2,3) + $enc.GetBytes("x$f\y") + [byte[]](0,9))
+              ./windows/scripts/check-paths.ps1 -Paths "selftest\planted$i.bin" | Out-Null
+              if ($LASTEXITCODE -ne 1) { throw "planted path $i was not refused" }
+            }
+          }
+          Set-Content selftest\clean.txt "nothing local here"
+          ./windows/scripts/check-paths.ps1 -Paths selftest\clean.txt
+          if ($LASTEXITCODE -ne 0) { throw "a clean file was refused" }
+          $global:LASTEXITCODE = 0
+
       - name: No local folders inside the files (spec 10.6)
         run: ./windows/scripts/check-paths.ps1 -Paths portable, extracted, dist
 
