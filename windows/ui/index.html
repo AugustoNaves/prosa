@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prosa: configurações</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Prosa <span id="version" class="muted"></span></h1>
+      <p class="lead">Grava a reunião (seu microfone e o som do computador) e escreve a ata <strong>neste PC</strong>. O áudio nunca sai daqui. Versão de teste.</p>
+    </header>
+
+    <section id="onboarding" hidden>
+      <h2>Antes de começar</h2>
+      <ul>
+        <li>O Prosa fica no <strong>ícone da bandeja</strong>, perto do relógio (talvez escondido na setinha <b>^</b>). É por ele que você inicia e para uma gravação.</li>
+        <li>Quando o Prosa grava, o Windows <strong>não avisa</strong>: o ícone ganha um ponto vermelho. Avise as pessoas da reunião que ela está sendo gravada.</li>
+        <li>As atas ficam em <code id="minutesDir"></code>.</li>
+        <li id="onedrive" hidden class="warn">Sua pasta Documentos está no <strong>OneDrive</strong>: as atas (só texto, sem áudio) vão para a sua nuvem da Microsoft.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>1. Modelo de fala</h2>
+      <p>Para transcrever sem internet, o Prosa usa o Whisper (modelo <em>small</em>). Ele é baixado uma vez, de <span id="modelHost" class="muted"></span>, e conferido pelo SHA-256.</p>
+      <div class="row">
+        <span id="modelStatus" class="pill"></span>
+        <button id="download">Baixar o modelo (cerca de <span id="modelMb"></span> MB)</button>
+      </div>
+      <progress id="modelProgress" max="1" value="0" hidden></progress>
+      <p id="modelError" class="error" hidden></p>
+    </section>
+
+    <section>
+      <h2>2. Idioma das reuniões</h2>
+      <select id="language">
+        <option value="pt">Português</option>
+        <option value="en">English</option>
+        <option value="es">Español</option>
+        <option value="fr">Français</option>
+        <option value="de">Deutsch</option>
+        <option value="it">Italiano</option>
+      </select>
+    </section>
+
+    <section>
+      <h2>3. Resumo por IA (opcional)</h2>
+      <p>Sem IA, a ata traz só a transcrição. Com IA, o <strong>texto</strong> da transcrição (nunca o áudio) vai para o serviço escolhido, com a sua chave.</p>
+      <select id="provider"></select>
+      <div id="aiFields" hidden>
+        <label id="urlRow">Endereço do serviço
+          <input id="baseUrl" type="url" placeholder="https://…/v1" spellcheck="false">
+        </label>
+        <label id="keyRow">Chave <span id="keySaved" class="muted"></span>
+          <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="cole aqui">
+        </label>
+        <label>Modelo
+          <input id="model" list="models" spellcheck="false" placeholder="ex.: claude-opus-5-5">
+          <datalist id="models"></datalist>
+        </label>
+        <div class="row">
+          <button id="test" class="secondary">Testar a conexão</button>
+          <span id="testResult" class="muted"></span>
+        </div>
+        <p class="muted small">A chave fica no Gerenciador de Credenciais do Windows, só neste computador.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>4. Áudio</h2>
+      <label class="check"><input id="keepAudio" type="checkbox"> <span>Guardar o áudio das reuniões (WAV, cerca de 230 MB por hora) na pasta <code>Audio</code>, ao lado das atas</span></label>
+    </section>
+
+    <footer>
+      <button id="save">Salvar</button>
+      <span id="saved" class="muted"></span>
+      <span class="spacer"></span>
+      <a href="#" id="openMinutes">Pasta das atas</a>
+      <a href="#" id="openLog">Registro de eventos</a>
+    </footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

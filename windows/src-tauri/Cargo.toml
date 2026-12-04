@@ -1,0 +1,38 @@
+[package]
+name = "prosa"
+description = "Prosa for Windows: records a meeting and writes its minutes, on this PC"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["tls"]
+# HTTPS for the model download and the AI services. Only turned off to type-check the Windows
+# code from another system (cargo check --target x86_64-pc-windows-msvc --no-default-features).
+tls = ["ureq/tls", "ureq/native-certs"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+prosa-core = { path = "../prosa-core" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cpal = "0.15"
+hound = "3.5"
+ureq = { version = "2", default-features = false, features = ["json", "gzip"] }
+sha2 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Security_Credentials",
+  "Win32_System_Power",
+  "Win32_System_SystemInformation",
+] }
