@@ -10,12 +10,13 @@ $needles = @($env:USERPROFILE, $env:GITHUB_WORKSPACE, (Join-Path $env:USERPROFIL
     Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') } | Sort-Object -Unique
 $forms = foreach ($n in $needles) { $n; $n.Replace('\', '\\'); $n.Replace('\', '/') }
 # Each pattern as a Latin-1 string (one char per byte), so .NET can search the raw bytes.
+# No Sort-Object -Unique here: its culture comparison ignores NUL and would merge UTF-8 with UTF-16.
 $latin1 = [Text.Encoding]::GetEncoding(28591)
 $patterns = @(foreach ($f in ($forms | Sort-Object -Unique)) {
     $lower = $f.ToLowerInvariant()
     $latin1.GetString([Text.Encoding]::UTF8.GetBytes($lower))
     $latin1.GetString([Text.Encoding]::Unicode.GetBytes($lower))
-}) | Where-Object { $_.Length -ge 6 } | Sort-Object -Unique
+}) | Where-Object { $_.Length -ge 6 }
 
 $files = @(foreach ($p in $Paths) {
     if (Test-Path $p -PathType Container) { Get-ChildItem $p -Recurse -File } else { Get-Item $p }
