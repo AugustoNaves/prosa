@@ -34,3 +34,4 @@ if ($bad.Count -gt 0) {
     Write-Host "::error::Local folder names found in: $($bad -join ', ')"
     exit 1
 }
+exit 0
