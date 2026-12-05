@@ -1,0 +1,178 @@
+# Prosa for Windows: tests, build and installer on windows-latest.
+# Runs only when windows/ (or this file) changes; a windows-v* tag also publishes a pre-release,
+# which GitHub never marks as "latest" (scripts/get.sh downloads releases/latest/download/Prosa.zip).
+name: Windows
+
+on:
+  push:
+    branches: ['**']
+    tags: ['windows-v*']
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  pull_request:
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WHISPER_TAG: v1.9.6
+  WHISPER_COMMIT: 96ec4d9823e9d0211944172da35f9f29134af990
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          # Local folders out of the program (section 10.6).
+          "RUSTFLAGS=--remap-path-prefix=$env:GITHUB_WORKSPACE=src --remap-path-prefix=$env:USERPROFILE\.cargo=cargo" >> $env:GITHUB_ENV
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: windows
+
+      - name: Cache whisper-cli
+        id: whisper
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\b\whisper-bin
+          key: whisper-cli-${{ env.WHISPER_COMMIT }}-static-avx2-v1
+
+      # Built here from a fixed version (section 5.3), in a neutral folder, statically linked
+      # (no DLLs to install) and for any x64 CPU with AVX2, not just this runner's.
+      - name: Build whisper-cli (whisper.cpp ${{ env.WHISPER_TAG }})
+        if: steps.whisper.outputs.cache-hit != 'true'
+        run: |
+          git clone --quiet --depth 1 --branch $env:WHISPER_TAG https://github.com/ggml-org/whisper.cpp C:\b\whisper
+          $commit = git -C C:\b\whisper rev-parse HEAD
+          if ($commit -ne $env:WHISPER_COMMIT) { throw "whisper.cpp $env:WHISPER_TAG is $commit, expected $env:WHISPER_COMMIT" }
+          cmake -S C:\b\whisper -B C:\b\whisper\build -A x64 `
+            -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF `
+            -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          if ($LASTEXITCODE) { throw "cmake configure failed" }
+          cmake --build C:\b\whisper\build --config Release --target whisper-cli -j 4
+          if ($LASTEXITCODE) { throw "cmake build failed" }
+          New-Item -ItemType Directory -Force C:\b\whisper-bin | Out-Null
+          Copy-Item C:\b\whisper\build\bin\Release\whisper-cli.exe C:\b\whisper-bin\
+          Copy-Item C:\b\whisper\LICENSE C:\b\whisper-bin\whisper.cpp-LICENSE.txt
+
+      - name: Check whisper-cli starts on its own
+        run: |
+          $help = & C:\b\whisper-bin\whisper-cli.exe --help 2>&1 | Out-String
+          if ($help -notmatch '-mc N') { Write-Host $help; throw "whisper-cli did not start" }
+          Copy-Item C:\b\whisper-bin\whisper-cli.exe windows\src-tauri\binaries\whisper-cli-x86_64-pc-windows-msvc.exe
+
+      - name: Tests (rules shared with the Mac, audio files, AI addresses)
+        working-directory: windows
+        run: cargo test --workspace --locked
+
+      - name: Clippy
+        working-directory: windows
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: Build the installer
+        working-directory: windows
+        run: npx --yes @tauri-apps/cli@2.13.0 build --bundles nsis --ci -- --locked
+
+      - name: Collect the files
+        run: |
+          $version = (Get-Content windows\src-tauri\tauri.conf.json | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force dist, portable | Out-Null
+          $setup = Get-ChildItem windows\target\release\bundle\nsis\*-setup.exe | Select-Object -First 1
+          Copy-Item $setup.FullName "dist\Prosa-$version-x64-setup.exe"
+          Copy-Item windows\target\release\prosa.exe portable\Prosa.exe
+          Copy-Item C:\b\whisper-bin\whisper-cli.exe portable\
+          Copy-Item windows\THIRD-PARTY.md portable\
+          Compress-Archive -Path portable\* -DestinationPath "dist\Prosa-$version-x64-portable.zip"
+          7z x -y -oextracted "dist\Prosa-$version-x64-setup.exe" | Out-Null
+          Push-Location dist
+          Get-ChildItem -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+          Pop-Location
+
+      # The check must refuse a planted path (in each form) and accept a clean file.
+      - name: The local-folder check works
+        run: |
+          New-Item -ItemType Directory -Force selftest | Out-Null
+          $forms = @($env:USERPROFILE, $env:USERPROFILE.Replace('\', '\\'), $env:USERPROFILE.Replace('\', '/').ToUpper())
+          $i = 0
+          foreach ($f in $forms) {
+            foreach ($enc in @([Text.Encoding]::UTF8, [Text.Encoding]::Unicode)) {
+              $i++
+              [IO.File]::WriteAllBytes("selftest\planted$i.bin", [byte[]](1,2,3) + $enc.GetBytes("x$f\y") + [byte[]](0,9))
+              ./windows/scripts/check-paths.ps1 -Paths "selftest\planted$i.bin" | Out-Null
+              if ($LASTEXITCODE -ne 1) { throw "planted path $i was not refused" }
+            }
+          }
+          Set-Content selftest\clean.txt "nothing local here"
+          ./windows/scripts/check-paths.ps1 -Paths selftest\clean.txt
+          if ($LASTEXITCODE -ne 0) { throw "a clean file was refused" }
+          $global:LASTEXITCODE = 0
+
+      - name: No local folders inside the files (spec 10.6)
+        run: ./windows/scripts/check-paths.ps1 -Paths portable, extracted, dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prosa-windows
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/windows-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: prosa-windows
+          path: dist
+
+      - name: The tag matches the version
+        run: |
+          version=$(jq -r .version windows/src-tauri/tauri.conf.json)
+          test "$GITHUB_REF_NAME" = "windows-v$version" || { echo "::error::tag $GITHUB_REF_NAME, version $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # A pre-release can never become "latest" (section 10.4, rule 1); --latest=false on top.
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --prerelease --latest=false \
+            --title "Prosa para Windows $VERSION (versão de teste)" \
+            --notes-file windows/RELEASE-NOTES.md
+
+      # Smoke test (section 10.4, rule 3): the Mac installer still finds the Mac release.
+      - name: The Mac install still works
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          echo "latest: $latest"
+          case "$latest" in windows-*) echo "::error::a Windows release became latest"; exit 1;; esac
+          curl -sfIL -o /dev/null "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/Prosa.zip"
