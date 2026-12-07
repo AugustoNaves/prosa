@@ -91,7 +91,12 @@ pub fn process(dir: &Path, settings: &Settings, progress: &dyn Fn(String)) -> Re
     let glossary = std::fs::read_to_string(crate::paths::glossary_file())
         .map(|t| Glossary::parse(&t))
         .unwrap_or_default();
-    let lines: Vec<_> = transcript::build(&phrases[0..1], &phrases[1..2])
+    let voices = if settings.separate_voices && !phrases[1].words.is_empty() {
+        separate_voices(dir, audio_seconds, pt, progress)
+    } else {
+        Vec::new()
+    };
+    let lines: Vec<_> = transcript::build(&phrases[0..1], &phrases[1..2], &voices)
         .into_iter()
         .map(|mut l| {
             l.text = glossary.apply(&l.text);
@@ -228,4 +233,45 @@ fn unique_file(folder: &Path, base: &str, ext: &str) -> PathBuf {
         n += 1;
     }
     path
+}
+
+/// Who spoke when in the meeting track. Any failure (no internet for the first download, the
+/// program missing) is logged and gives no turns: the minutes then say [Meeting], as before.
+fn separate_voices(dir: &Path, audio_seconds: f64, pt: bool, progress: &dyn Fn(String)) -> Vec<prosa_core::voices::VoiceTurn> {
+    let path = dir.join(SYSTEM_FILE);
+    let Some(relative) = crate::engine::relative_to_data(&path) else {
+        return Vec::new();
+    };
+    if !crate::voices::models_ready() {
+        let mb = crate::voices::total_mb();
+        crate::log::info(format!(
+            "Voices: the models ({mb} MB) are not here yet; downloading them once."
+        ));
+        let shown = |done: u64, total: u64| {
+            let percent = if total > 0 { done * 100 / total } else { 0 };
+            progress(if pt {
+                format!("Baixando os modelos de separação por voz ({mb} MB, só desta vez) {percent}%")
+            } else {
+                format!("Downloading the voice separation models ({mb} MB, only this once) {percent}%")
+            })
+        };
+        if let Err(e) = crate::voices::download_models(&shown) {
+            crate::log::error(format!(
+                "Voices: could not download the models ({e}); the meeting stays [Meeting]."
+            ));
+            return Vec::new();
+        }
+    }
+    progress(if pt {
+        "Separando as vozes da reunião…".into()
+    } else {
+        "Telling the voices in the meeting apart…".into()
+    });
+    match crate::voices::separate(&relative, audio_seconds) {
+        Ok(result) => result.turns,
+        Err(e) => {
+            crate::log::error(format!("Voices: {e}; the meeting stays [Meeting]."));
+            Vec::new()
+        }
+    }
 }

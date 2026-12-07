@@ -8,4 +8,5 @@ pub mod minutes;
 pub mod strings;
 pub mod text;
 pub mod transcript;
+pub mod voices;
 pub mod whisper;

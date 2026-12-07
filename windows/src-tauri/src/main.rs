@@ -13,6 +13,7 @@ mod paths;
 mod pipeline;
 mod session;
 mod settings;
+mod voices;
 mod wav;
 
 fn main() {
@@ -31,6 +32,21 @@ fn main() {
                 Ok(outcome) => println!("{}", outcome.file.display()),
                 Err(e) => {
                     eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        // Test mode: who spoke when in one WAV inside %LOCALAPPDATA%\Prosa (the models are
+        // downloaded first if needed). Prints one line: people, seconds taken, audio seconds.
+        Some("--voices") => {
+            let Some(wav) = args.get(2) else {
+                eprintln!("usage: Prosa --voices <wav inside %LOCALAPPDATA%\\Prosa>");
+                std::process::exit(2);
+            };
+            match voices::cli(std::path::Path::new(wav)) {
+                Ok(line) => println!("{line}"),
+                Err(e) => {
+                    println!("error: {e}");
                     std::process::exit(1);
                 }
             }

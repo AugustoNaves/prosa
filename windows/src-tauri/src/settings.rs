@@ -22,6 +22,9 @@ pub struct Settings {
     pub gemini_cli_model: String,
     /// Keep the two tracks as WAV next to the minutes (off by default).
     pub keep_audio: bool,
+    /// Tell the people in the meeting track apart by voice ([Pessoa 1], [Pessoa 2]…), on by default
+    /// like on the Mac. The models (about 33 MB) are downloaded the first time.
+    pub separate_voices: bool,
     pub onboarding_done: bool,
 }
 
@@ -39,6 +42,7 @@ impl Default for Settings {
             claude_config_dir: String::new(),
             gemini_cli_model: String::new(),
             keep_audio: false,
+            separate_voices: true,
             onboarding_done: false,
         }
     }

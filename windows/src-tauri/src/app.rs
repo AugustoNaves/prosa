@@ -502,8 +502,8 @@ fn save_settings(state: tauri::State<'_, State>, settings: Settings) -> Result<(
     }
     settings.save()?;
     crate::log::info(format!(
-        "Settings saved: language {}, AI {}, keep audio {}.",
-        settings.language, settings.provider, settings.keep_audio
+        "Settings saved: language {}, AI {}, keep audio {}, separate voices {}.",
+        settings.language, settings.provider, settings.keep_audio, settings.separate_voices
     ));
     if let Ok(mut s) = state.settings.lock() {
         *s = settings;

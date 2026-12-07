@@ -1,7 +1,7 @@
-//! Builds the transcript from the two tracks (TranscriptBuilder.swift), without voice separation
-//! (that comes in a later stage):
+//! Builds the transcript from the two tracks (TranscriptBuilder.swift):
 //! - [You]: what came from the microphone;
-//! - [Meeting]: what came from the system audio.
+//! - [Meeting]: what came from the system audio, or [Person 1], [Person 2]… when voice
+//!   separation told two or more people apart in it (crate::voices).
 //!
 //! It also removes "echo": on speakers instead of headphones, the microphone also picks up the
 //! other people. Their speech is already (cleanly) in the system track, so stretches of the
@@ -9,6 +9,7 @@
 
 use crate::strings::MinutesStrings;
 use crate::text::normalize;
+use crate::voices::{self, VoiceTurn};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimedWord {
@@ -38,13 +39,16 @@ pub struct Phrase {
 pub enum Speaker {
     You,
     Meeting,
+    /// One person in the meeting track, told apart by voice (numbered from 1).
+    Person(u32),
 }
 
 impl Speaker {
-    pub fn label(self, strings: &MinutesStrings) -> &'static str {
+    pub fn label(self, strings: &MinutesStrings) -> String {
         match self {
-            Speaker::You => strings.you,
-            Speaker::Meeting => strings.meeting,
+            Speaker::You => strings.you.to_string(),
+            Speaker::Meeting => strings.meeting.to_string(),
+            Speaker::Person(n) => strings.person.replace("%d", &n.to_string()),
         }
     }
 }
@@ -64,14 +68,24 @@ pub const ECHO_MIN_RUN: usize = 3;
 /// If this share of a microphone sentence is echo, the whole sentence is dropped.
 pub const ECHO_SENTENCE_RATIO: f64 = 0.6;
 
-pub fn build(mic: &[Phrase], system: &[Phrase]) -> Vec<TranscriptLine> {
+/// `voices`: who spoke when in the system track. With two or more people its lines are split by
+/// person instead of [Meeting]; with one person, or none (separation off or failed), [Meeting].
+pub fn build(mic: &[Phrase], system: &[Phrase], voices: &[VoiceTurn]) -> Vec<TranscriptLine> {
     let mut system_words: Vec<TimedWord> = system.iter().flat_map(|p| p.words.iter().cloned()).collect();
     system_words.sort_by(|a, b| a.start.total_cmp(&b.start));
     let mic_sentences = remove_echo(&sentences(mic, 1.5), &system_words);
     let system_sentences = sentences(system, 1.5);
 
     let mut lines: Vec<TranscriptLine> = mic_sentences.iter().filter_map(|s| make_line(s, Speaker::You)).collect();
-    lines.extend(system_sentences.iter().filter_map(|s| make_line(s, Speaker::Meeting)));
+    if voices::people(voices) >= 2 {
+        for sentence in &system_sentences {
+            for (person, words) in voices::split_by_voice(sentence, voices) {
+                lines.extend(make_line(&words, Speaker::Person(person)));
+            }
+        }
+    } else {
+        lines.extend(system_sentences.iter().filter_map(|s| make_line(s, Speaker::Meeting)));
+    }
     lines.sort_by(|a, b| a.start.total_cmp(&b.start));
 
     // Merge consecutive sentences from the same speaker so it reads naturally.
@@ -302,7 +316,7 @@ mod tests {
             (6.2, " numbers."),
         ])];
         let sys = [phrase(&[(0.0, " Good"), (0.4, " morning,"), (0.8, " everyone.")])];
-        let lines = build(&mic, &sys);
+        let lines = build(&mic, &sys, &[]);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].speaker, Speaker::Meeting);
         assert_eq!(lines[1].speaker, Speaker::You);
@@ -311,6 +325,41 @@ mod tests {
             markdown(&lines, &ENGLISH),
             "**[00:00:00] [Meeting]:** Good morning, everyone.\n\n**[00:00:05] [You]:** Morning. I brought numbers."
         );
+    }
+
+    #[test]
+    fn splits_the_meeting_track_by_voice() {
+        let sys = [phrase(&[
+            (0.0, " Bom"),
+            (0.4, " dia"),
+            (0.8, " a"),
+            (1.2, " todos."),
+            (3.0, " Oi,"),
+            (3.4, " tudo"),
+            (3.8, " bem?"),
+        ])];
+        let voices = [
+            VoiceTurn {
+                start: 0.0,
+                end: 2.0,
+                person: 1,
+            },
+            VoiceTurn {
+                start: 2.8,
+                end: 4.5,
+                person: 2,
+            },
+        ];
+        let pt = crate::strings::for_code("pt");
+        let lines = build(&[], &sys, &voices);
+        assert_eq!(
+            markdown(&lines, pt),
+            "**[00:00:00] [Pessoa 1]:** Bom dia a todos.\n\n**[00:00:03] [Pessoa 2]:** Oi, tudo bem?"
+        );
+        // One voice stays [Reunião].
+        let one = build(&[], &sys, &voices[..1]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].speaker, Speaker::Meeting);
     }
 
     #[test]
@@ -332,7 +381,7 @@ mod tests {
             (2.4, " the"),
             (2.7, " timeline."),
         ])];
-        let lines = build(&mic, &sys);
+        let lines = build(&mic, &sys, &[]);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].speaker, Speaker::Meeting);
     }
@@ -341,7 +390,7 @@ mod tests {
     fn keeps_a_lone_yes_after_a_question() {
         let sys = [phrase(&[(0.0, " Can"), (0.3, " you"), (0.6, " do"), (0.9, " it?")])];
         let mic = [phrase(&[(3.0, " Yes.")])];
-        let lines = build(&mic, &sys);
+        let lines = build(&mic, &sys, &[]);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[1].text, "Yes.");
     }

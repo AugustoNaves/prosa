@@ -200,7 +200,7 @@ pub fn transcribe(relative_wav: &str, language: &str, audio_seconds: f64, progre
     Ok(Transcribed { phrase, seconds })
 }
 
-fn kill(pid: u32) {
+pub fn kill(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

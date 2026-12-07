@@ -22,7 +22,7 @@
     "shortDescription": "Grava reuniões e escreve a ata no próprio PC",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.png", "icons/icon.ico"],
     "externalBin": ["binaries/whisper-cli"],
-    "resources": { "../THIRD-PARTY.md": "THIRD-PARTY.md" },
+    "resources": { "../THIRD-PARTY.md": "THIRD-PARTY.md", "binaries/sherpa/*": "sherpa/" },
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": {
