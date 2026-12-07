@@ -2,6 +2,7 @@
 //! Nothing in this crate knows about Windows, audio devices or windows on screen, so it can be
 //! tested anywhere. Each module names the Swift file whose behaviour it follows.
 
+pub mod dictation;
 pub mod glossary;
 pub mod markdown;
 pub mod minutes;

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Prosa</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2c2c2a; color: #f1efe8;
+    font: 13px "Segoe UI", system-ui, sans-serif; user-select: none; cursor: default; }
+  body { display: flex; align-items: center; gap: 10px; padding: 0 14px; box-sizing: border-box; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #e0533d; flex: none; }
+  body.writing #dot { background: #f1efe8; animation: pulse 1s ease-in-out infinite; }
+  body.listening #dot, body.handsfree #dot { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  #text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+  #time { font-variant-numeric: tabular-nums; opacity: .7; }
+</style>
+</head>
+<body class="listening">
+  <div id="dot"></div><div id="text">Ouvindo…</div><div id="time"></div>
+  <script src="hud.js"></script>
+</body>
+</html>

@@ -248,7 +248,7 @@ fn separate_voices(dir: &Path, audio_seconds: f64, pt: bool, progress: &dyn Fn(S
             "Voices: the models ({mb} MB) are not here yet; downloading them once."
         ));
         let shown = |done: u64, total: u64| {
-            let percent = if total > 0 { done * 100 / total } else { 0 };
+            let percent = (done * 100).checked_div(total).unwrap_or(0);
             progress(if pt {
                 format!("Baixando os modelos de separação por voz ({mb} MB, só desta vez) {percent}%")
             } else {

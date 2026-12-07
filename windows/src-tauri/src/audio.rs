@@ -254,7 +254,7 @@ fn build(
     Ok((stream, description))
 }
 
-fn to_mono(data: &cpal::Data, channels: usize) -> Vec<f32> {
+pub(crate) fn to_mono(data: &cpal::Data, channels: usize) -> Vec<f32> {
     fn mix<T: Copy>(samples: &[T], channels: usize, f: impl Fn(T) -> f32) -> Vec<f32> {
         samples
             .chunks(channels)

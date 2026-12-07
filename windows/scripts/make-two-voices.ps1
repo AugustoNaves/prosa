@@ -2,9 +2,13 @@
 # as a 16 kHz mono 16-bit WAV, for the voice separation test in CI. The dialog is invented.
 #   -Out      the WAV to write
 #   -Minutes  repeat the dialog until the file is at least this long (0: the dialog once)
+#   -OneVoice only the first voice (a dictation instead of a meeting)
+#   -Seconds  cut the file to exactly this long (0: no cut)
 param(
   [Parameter(Mandatory = $true)][string]$Out,
-  [double]$Minutes = 0
+  [double]$Minutes = 0,
+  [switch]$OneVoice,
+  [double]$Seconds = 0
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
@@ -35,7 +39,7 @@ $synth.SetOutputToAudioStream($stream, $format)
 $silence = New-Object byte[] (16000 * 2 * 0.6)  # 0.6 s between turns
 $pcm = New-Object System.IO.MemoryStream
 foreach ($line in $lines) {
-  $synth.SelectVoice($line[0].Name)
+  $synth.SelectVoice($(if ($OneVoice) { $a.Name } else { $line[0].Name }))
   $stream.SetLength(0)
   $synth.Speak($line[1])
   $bytes = $stream.ToArray()
@@ -46,8 +50,10 @@ $synth.Dispose()
 $dialog = $pcm.ToArray()
 $dialogSeconds = $dialog.Length / 32000
 
-$repeat = [Math]::Max(1, [Math]::Ceiling($Minutes * 60 / $dialogSeconds))
+$want = [Math]::Max($Minutes * 60, $Seconds)
+$repeat = [Math]::Max(1, [Math]::Ceiling($want / $dialogSeconds))
 $dataBytes = [int64]$dialog.Length * $repeat
+if ($Seconds -gt 0) { $dataBytes = [int64]($Seconds * 16000) * 2 }
 $file = [System.IO.File]::Create($Out)
 $w = New-Object System.IO.BinaryWriter($file)
 $w.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $w.Write([uint32](36 + $dataBytes))
@@ -55,6 +61,12 @@ $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $w.Write([uint32]16)
 $w.Write([uint16]1); $w.Write([uint16]1); $w.Write([uint32]16000); $w.Write([uint32]32000)
 $w.Write([uint16]2); $w.Write([uint16]16)
 $w.Write([Text.Encoding]::ASCII.GetBytes('data')); $w.Write([uint32]$dataBytes)
-for ($i = 0; $i -lt $repeat; $i++) { $w.Write($dialog) }
+$left = $dataBytes
+while ($left -gt 0) {
+  $n = [int][Math]::Min($left, $dialog.Length)
+  $w.Write($dialog, 0, $n)
+  $left -= $n
+}
 $w.Close()
-Write-Host ("Wrote {0}: {1:N0} s ({2} x a {3:N1} s dialog between {4} and {5})." -f $Out, ($dataBytes / 32000), $repeat, $dialogSeconds, $a.Name, $b.Name)
+$who = if ($OneVoice) { $a.Name } else { "$($a.Name) and $($b.Name)" }
+Write-Host ("Wrote {0}: {1:N1} s (from a {2:N1} s dialog, {3})." -f $Out, ($dataBytes / 32000), $dialogSeconds, $who)

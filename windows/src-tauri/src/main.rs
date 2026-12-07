@@ -6,6 +6,7 @@ mod app;
 mod audio;
 mod cli_ai;
 mod creds;
+mod dictation;
 mod engine;
 mod log;
 mod machine;
@@ -15,6 +16,7 @@ mod session;
 mod settings;
 mod voices;
 mod wav;
+mod winput;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -44,6 +46,26 @@ fn main() {
                 std::process::exit(2);
             };
             match voices::cli(std::path::Path::new(wav)) {
+                Ok(line) => println!("{line}"),
+                Err(e) => {
+                    println!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        // Test modes for dictation: transcribe a WAV as a dictation (timed from "stop"), and paste
+        // a text into the app in front the way dictation does.
+        Some("--dictate") | Some("--paste") => {
+            let Some(arg) = args.get(2) else {
+                eprintln!("usage: Prosa --dictate <wav inside %LOCALAPPDATA%\\Prosa> | --paste <text>");
+                std::process::exit(2);
+            };
+            let result = if args[1] == "--dictate" {
+                dictation::cli(std::path::Path::new(arg))
+            } else {
+                dictation::paste_cli(arg)
+            };
+            match result {
                 Ok(line) => println!("{line}"),
                 Err(e) => {
                     println!("error: {e}");

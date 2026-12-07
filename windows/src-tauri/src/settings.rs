@@ -25,6 +25,11 @@ pub struct Settings {
     /// Tell the people in the meeting track apart by voice ([Pessoa 1], [Pessoa 2]…), on by default
     /// like on the Mac. The models (about 33 MB) are downloaded the first time.
     pub separate_voices: bool,
+    /// Dictation with a global shortcut (on by default; the shortcut can be changed).
+    pub dictation_enabled: bool,
+    pub dictation_shortcut: String,
+    /// Have the chosen AI clean up the dictated text before it is pasted (off by default).
+    pub dictation_clean_up: bool,
     pub onboarding_done: bool,
 }
 
@@ -43,6 +48,9 @@ impl Default for Settings {
             gemini_cli_model: String::new(),
             keep_audio: false,
             separate_voices: true,
+            dictation_enabled: true,
+            dictation_shortcut: prosa_core::dictation::DEFAULT_SHORTCUT.into(),
+            dictation_clean_up: false,
             onboarding_done: false,
         }
     }

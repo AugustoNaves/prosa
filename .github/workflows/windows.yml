@@ -167,6 +167,80 @@ jobs:
           if ($ten.People -ne 2 -or $fifty.People -ne 2) { Write-Host "::warning::the repeated dialog came out as $($ten.People) / $($fifty.People) people" }
           Select-String -Path (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Pattern 'Voices|Measurement' | ForEach-Object { $_.Line }
 
+      # The speech model the app downloads on first use (same address and SHA-256 as engine.rs),
+      # kept in the cache so the dictation timings below do not download it on every run.
+      - name: Cache the speech model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\b\model
+          key: ggml-small-q5_1-ae85e4a935d7a567
+
+      - name: Get the speech model
+        run: |
+          $file = 'C:\b\model\ggml-small-q5_1.bin'
+          if (-not (Test-Path $file)) {
+            New-Item -ItemType Directory -Force C:\b\model | Out-Null
+            Invoke-WebRequest https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin -OutFile $file
+          }
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne 'ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb') { Remove-Item $file; throw "model SHA-256 $hash" }
+          $models = Join-Path $env:LOCALAPPDATA 'Prosa\models'
+          New-Item -ItemType Directory -Force $models | Out-Null
+          Copy-Item $file $models
+
+      # Dictation as the app runs it, timed from "stop" to "text ready", for 10 s and 60 s of
+      # speech (CPU only, whisper in 30-second windows); then the paste: a window with a text box
+      # must receive the text, and the clipboard must hold what it held before.
+      - name: Dictation (time to text for 10 s and 60 s; paste into a window)
+        timeout-minutes: 15
+        env:
+          PROSA_LANGUAGE: en
+        run: |
+          Copy-Item C:\b\whisper-bin\whisper-cli.exe windows\target\release\ -Force
+          $test = Join-Path $env:LOCALAPPDATA 'Prosa\test'
+          New-Item -ItemType Directory -Force $test | Out-Null
+          ./windows/scripts/make-two-voices.ps1 -Out "$test\ten-seconds.wav" -OneVoice -Seconds 10
+          ./windows/scripts/make-two-voices.ps1 -Out "$test\sixty-seconds.wav" -OneVoice -Seconds 60
+          function Run($arguments) {
+            $p = Start-Process windows\target\release\prosa.exe -ArgumentList $arguments -Wait -PassThru -NoNewWindow `
+              -RedirectStandardOutput run-out.txt -RedirectStandardError run-err.txt
+            $line = (Get-Content run-out.txt -Raw -Encoding utf8).Trim()
+            if ($p.ExitCode -ne 0) {
+              Get-Content run-err.txt -ErrorAction SilentlyContinue
+              Get-Content (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Tail 30
+              throw "prosa $arguments failed: $line"
+            }
+            return $line
+          }
+          $rows = @()
+          foreach ($name in 'ten-seconds', 'sixty-seconds') {
+            $line = Run @('--dictate', "`"$test\$name.wav`"")
+            Write-Host "${name}: $line"
+            if ($line -notmatch '^audio=([\d.]+) ready=([\d.]+) words=(\d+)') { throw "unexpected: $line" }
+            if ([int]$Matches[3] -lt 10) { throw "only $($Matches[3]) words recognized in $name" }
+            $rows += ("| {0} s | {1} s | {2} |" -f $Matches[1], $Matches[2], $Matches[3])
+          }
+          $summary = @("| Dictation | Stop to text | Words |", "|---|---|---|") + $rows
+          $summary | Write-Host
+          "## Dictation on this runner ($env:NUMBER_OF_PROCESSORS logical processors, CPU)`n" + ($summary -join "`n") >> $env:GITHUB_STEP_SUMMARY
+
+          # The paste: clipboard + Ctrl+V into the window in front, then the clipboard given back.
+          Set-Clipboard -Value 'what was copied before'
+          $target = Start-Process powershell -ArgumentList '-NoProfile', '-STA', '-File', 'windows\scripts\paste-target.ps1', '-Out', "$test\pasted.txt", '-Seconds', '12' -PassThru
+          Start-Sleep -Seconds 5
+          $text = 'Dictated text: ação, coração, naïve — 42.'
+          $line = Run @('--paste', "`"$text`"")
+          Write-Host "paste: $line"
+          $target.WaitForExit(30000) | Out-Null
+          $pasted = [IO.File]::ReadAllText("$test\pasted.txt")
+          Write-Host "The window received: $pasted"
+          if ($pasted -ne $text) { throw "the window received '$pasted', expected '$text'" }
+          $clipboard = Get-Clipboard -Raw
+          if ($clipboard -ne 'what was copied before') { throw "the clipboard holds '$clipboard' instead of what was copied before" }
+          Write-Host "Pasted, and the clipboard was given back."
+          "`nPaste test: the text reached a window and the clipboard was given back." >> $env:GITHUB_STEP_SUMMARY
+          Select-String -Path (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Pattern 'Dictation|Measurement: dictation|whisper:' | ForEach-Object { $_.Line }
+
       # The check must refuse a planted path (in each form) and accept a clean file.
       - name: The local-folder check works
         run: |

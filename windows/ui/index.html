@@ -93,6 +93,14 @@
       <label class="check"><input id="keepAudio" type="checkbox"> <span>Guardar o áudio das reuniões (WAV, cerca de 230 MB por hora) na pasta <code>Audio</code>, ao lado das atas</span></label>
     </section>
 
+    <section>
+      <h2>5. Ditado</h2>
+      <label class="check"><input id="dictationEnabled" type="checkbox"> <span>Ditar em qualquer aplicativo com um atalho: toque para começar e toque de novo para parar, ou segure enquanto fala e solte para parar. O texto é colado onde está o cursor</span></label>
+      <div class="row"><label for="dictationShortcut">Atalho</label><input id="dictationShortcut" type="text" spellcheck="false" placeholder="Ctrl+Alt+Space"></div>
+      <p class="muted small">Ctrl, Alt, Shift ou Win com uma tecla, por exemplo <code>Ctrl+Alt+Space</code> (o padrão) ou <code>Ctrl+Win+D</code>.</p>
+      <label class="check"><input id="dictationCleanUp" type="checkbox"> <span>Pedir à IA escolhida acima que corrija o texto ditado antes de colar (só o texto sai do PC; se você digitar ou clicar enquanto isso, o texto é colado sem a correção)</span></label>
+    </section>
+
     <footer>
       <button id="save">Salvar</button>
       <span id="saved" class="muted"></span>
