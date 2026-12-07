@@ -1,4 +1,4 @@
-# Prosa para Windows 0.1: versão de teste
+# Prosa para Windows 0.1.1: versão de teste
 
 Obrigado por testar! O Prosa grava uma reunião (o seu microfone e o som do computador) e escreve a ata **no próprio PC**. O áudio nunca sai do computador.
 
@@ -6,18 +6,35 @@ Esta é uma versão de teste: além de ver se funciona, ela mede **quanto tempo 
 
 ## 1. Instalar (5 minutos)
 
-1. Na [página da versão](https://github.com/AugustoNaves/prosa/releases/tag/windows-v0.1.0), baixe `Prosa-0.1.0-x64-setup.exe`.
+1. Na [página da versão](https://github.com/AugustoNaves/prosa/releases/tag/windows-v0.1.1), baixe `Prosa-0.1.1-x64-setup.exe`.
 2. Abra o arquivo. Como esta versão não tem assinatura digital, o Windows mostra **"O Windows protegeu o computador"**. Clique em **Mais informações** e depois em **Executar assim mesmo**. Não desligue nenhuma proteção do Windows: não é preciso.
 3. A instalação é só para o seu usuário e não pede senha de administrador.
 
-Se o instalador não abrir, use `Prosa-0.1.0-x64-portable.zip`: descompacte numa pasta e abra `Prosa.exe` (o mesmo aviso pode aparecer).
+Se o instalador não abrir, use `Prosa-0.1.1-x64-portable.zip`: descompacte numa pasta e abra `Prosa.exe` (o mesmo aviso pode aparecer).
 
 ## 2. Primeira vez
 
 1. Abre a janela de configurações. Clique em **Baixar o modelo** (cerca de 190 MB, uma vez só).
 2. Idioma das reuniões: Português.
-3. Resumo por IA: pode deixar **Sem IA**. Se quiser testar o resumo e tiver uma chave (Claude, OpenAI ou Gemini), escolha o serviço, cole a chave, clique em **Testar a conexão** e escolha o modelo. Só o texto vai para o serviço.
+3. Resumo por IA: escolha **Claude Code (sua conta Claude, sem chave)** e siga "Resumo com a sua conta" abaixo. Só o texto da transcrição vai para o Claude, nunca o áudio. (Também dá para usar uma chave de API, cobrada à parte, ou deixar **Sem IA**.)
 4. Clique em **Salvar**.
+
+### Resumo com a sua conta, sem chave de API
+
+O Prosa usa o Claude Code instalado e conectado no seu PC, com a sua assinatura do Claude (Pro, Max ou de equipe). Uma vez só:
+
+1. Abra o **PowerShell** (menu Iniciar → digite "PowerShell") e rode o instalador oficial do Claude Code:
+   ```
+   irm https://claude.ai/install.ps1 | iex
+   ```
+   Não precisa ser administrador. Se ao final ele avisar que a pasta não está no PATH, tudo bem: o Prosa acha o programa sozinho.
+2. Na janela do Prosa, escolha **Claude Code (sua conta Claude, sem chave)** e clique em **Verificar a conta**.
+3. Se aparecer "sem conta conectada", clique em **Copiar** ao lado do comando (`claude auth login`), cole no PowerShell, aperte Enter e entre na sua conta no navegador que abrir. Depois clique de novo em **Verificar a conta**: aparece a conta em uso.
+4. Modelo: pode deixar o sugerido. Clique em **Salvar**.
+
+Se você tem mais de uma conta, cada uma fica numa pasta própria do Claude Code: informe a pasta em **Pasta da conta** (em branco, a conta padrão). Se houver uma chave de API no ambiente do Windows, o Prosa a ignora, para não cobrar à parte.
+
+Alternativa: **Gemini pelo Antigravity (sua conta Google)**. Instale com `irm https://antigravity.google/cli/install.ps1 | iex`, rode `agy` uma vez e entre com a sua conta Google. No Windows ele só aceita reuniões de até cerca de 25 minutos.
 
 O Prosa fica no **ícone da bandeja**, perto do relógio. Se não aparecer, ele está escondido na setinha **^**: arraste-o para fora, para ficar sempre à vista.
 
@@ -38,6 +55,7 @@ Enquanto ele transcreve, use o PC normalmente e repare se ele ficou lento.
    - Ele traz o modelo do processador, a memória, a versão do Windows, os nomes dos dispositivos de áudio e os tempos de cada etapa. **Não traz nada do que foi dito.** Dê uma olhada antes de mandar, se quiser.
    - A linha mais importante começa com `Measurement: meeting of`: é o tempo de transcrição dividido pela duração do áudio.
 2. Suas impressões, em poucas linhas:
+   - O resumo saiu? Os nomes das pessoas apareceram certos?
    - O texto ficou bom? As falas do **[Você]** e da **[Reunião]** saíram do lado certo?
    - Quanto tempo levou, mais ou menos? O PC ficou lento enquanto transcrevia?
    - Algo deu errado ou confundiu?

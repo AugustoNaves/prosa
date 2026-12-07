@@ -72,6 +72,7 @@ pub fn run() {
             set_key,
             download_model,
             test_ai,
+            cli_status,
             open_path,
             finish_onboarding
         ])
@@ -476,7 +477,7 @@ fn get_state(state: tauri::State<'_, State>) -> Value {
         .collect();
     let providers: Vec<Value> = crate::ai::PROVIDERS
         .iter()
-        .map(|p| json!({"id": p.id, "title": p.title, "needsKey": p.needs_key, "baseUrl": p.base_url}))
+        .map(|p| json!({"id": p.id, "title": p.title, "needsKey": p.needs_key, "baseUrl": p.base_url, "kind": if matches!(p.id, "claude-code" | "gemini-cli") { "cli" } else if p.id == "none" { "none" } else { "http" }}))
         .collect();
     json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -578,6 +579,44 @@ async fn test_ai(provider: String, url: String, key: String) -> Result<Value, St
         let models = crate::ai::list_models(&provider, base.trim(), key.as_deref())?;
         crate::log::info(format!("AI check for {provider}: {} models listed.", models.len()));
         Ok(json!({"models": models, "suggested": crate::ai::suggested_model(&provider, &models)}))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The command-line AI in use: installed or not, which account, how to log in.
+/// Sends no text anywhere: `claude auth status` and `agy models` only.
+#[tauri::command]
+async fn cli_status(provider: String, folder: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || match provider.as_str() {
+        "claude-code" => {
+            let login = crate::cli_ai::claude_login_command(&folder);
+            match crate::cli_ai::claude_account(&folder) {
+                None => {
+                    let message = if crate::cli_ai::claude_cmd_only() { crate::ai::CLAUDE_NPM_ONLY } else { crate::ai::CLAUDE_MISSING };
+                    Ok(json!({"installed": false, "message": message, "installCommand": "irm https://claude.ai/install.ps1 | iex", "loginCommand": login}))
+                }
+                Some(Err(e)) => Ok(json!({"installed": true, "loggedIn": false, "message": e, "loginCommand": login})),
+                Some(Ok(account)) => {
+                    crate::log::info(format!("Claude Code account check: logged in {}, method {}.", account.logged_in, account.method));
+                    Ok(json!({"installed": true, "account": account, "loggedIn": account.logged_in, "loginCommand": login}))
+                }
+            }
+        }
+        "gemini-cli" => {
+            let Some(exe) = crate::cli_ai::find_agy() else {
+                return Ok(json!({"installed": false, "message": crate::ai::AGY_MISSING, "installCommand": "irm https://antigravity.google/cli/install.ps1 | iex", "loginCommand": "agy"}));
+            };
+            match crate::cli_ai::agy_models(&exe) {
+                Ok(models) => {
+                    crate::log::info(format!("Antigravity check: {} models listed.", models.len()));
+                    let list: Vec<Value> = models.iter().map(|(id, label)| json!({"id": id, "label": label})).collect();
+                    Ok(json!({"installed": true, "loggedIn": true, "models": list, "loginCommand": "agy"}))
+                }
+                Err(e) => Ok(json!({"installed": true, "loggedIn": false, "message": e, "loginCommand": "agy"})),
+            }
+        }
+        _ => Err("unknown provider".to_string()),
     })
     .await
     .map_err(|e| e.to_string())?

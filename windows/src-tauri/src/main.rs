@@ -4,6 +4,7 @@
 mod ai;
 mod app;
 mod audio;
+mod cli_ai;
 mod creds;
 mod engine;
 mod log;

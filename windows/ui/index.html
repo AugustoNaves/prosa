@@ -50,6 +50,24 @@
       <h2>3. Resumo por IA (opcional)</h2>
       <p>Sem IA, a ata traz só a transcrição. Com IA, o <strong>texto</strong> da transcrição (nunca o áudio) vai para o serviço escolhido, com a sua chave.</p>
       <select id="provider"></select>
+      <div id="cliFields" hidden>
+        <p class="muted small" id="cliHelp"></p>
+        <label id="dirRow">Pasta da conta no Claude Code (opcional)
+          <input id="claudeDir" spellcheck="false" placeholder="em branco: a conta padrão (%USERPROFILE%\.claude)">
+        </label>
+        <div class="row">
+          <button id="cliCheck" class="secondary">Verificar a conta</button>
+          <span id="cliStatus" class="muted"></span>
+        </div>
+        <p id="cliWarning" class="warn" hidden></p>
+        <div id="cliCommandRow" hidden>
+          <p class="small" id="cliCommandText"></p>
+          <div class="row">
+            <input id="cliCommand" readonly spellcheck="false">
+            <button id="cliCopy" class="secondary">Copiar</button>
+          </div>
+        </div>
+      </div>
       <div id="aiFields" hidden>
         <label id="urlRow">Endereço do serviço
           <input id="baseUrl" type="url" placeholder="https://…/v1" spellcheck="false">
@@ -65,7 +83,7 @@
           <button id="test" class="secondary">Testar a conexão</button>
           <span id="testResult" class="muted"></span>
         </div>
-        <p class="muted small">A chave fica no Gerenciador de Credenciais do Windows, só neste computador.</p>
+        <p id="keyNote" class="muted small">A chave fica no Gerenciador de Credenciais do Windows, só neste computador.</p>
       </div>
     </section>
 

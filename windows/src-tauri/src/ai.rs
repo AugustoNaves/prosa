@@ -7,6 +7,7 @@
 
 use prosa_core::minutes::{self, Minutes};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::time::Duration;
 
 pub struct Provider {
@@ -16,10 +17,23 @@ pub struct Provider {
     pub needs_key: bool,
 }
 
-pub const PROVIDERS: [Provider; 6] = [
+pub const PROVIDERS: [Provider; 8] = [
     Provider {
         id: "none",
         title: "Sem IA (só a transcrição)",
+        base_url: None,
+        needs_key: false,
+    },
+    // With the person's own account, through the command-line tool already logged in (cli_ai.rs).
+    Provider {
+        id: "claude-code",
+        title: "Claude Code (sua conta Claude, sem chave)",
+        base_url: None,
+        needs_key: false,
+    },
+    Provider {
+        id: "gemini-cli",
+        title: "Gemini pelo Antigravity (sua conta Google, sem chave)",
         base_url: None,
         needs_key: false,
     },
@@ -99,13 +113,69 @@ impl Connection {
     }
 }
 
-/// The connection for the chosen provider, or why it is not ready. None for "no AI".
-pub fn connection(settings: &crate::settings::Settings) -> Result<Option<Connection>, String> {
+/// Who writes the summary.
+pub enum Engine {
+    /// An API with a key, or a local OpenAI-compatible service.
+    Http(Connection),
+    /// Claude Code with the person's Claude account (the folder empty: the default account).
+    ClaudeCode {
+        exe: PathBuf,
+        config_dir: String,
+        model: String,
+    },
+    /// The Antigravity CLI with the person's Google account (model empty: its default).
+    Antigravity { exe: PathBuf, model: String },
+}
+
+impl Engine {
+    pub fn label(&self) -> String {
+        match self {
+            Engine::Http(c) => c.label(),
+            Engine::ClaudeCode { model, .. } => format!("Claude Code (your account) · {model}"),
+            Engine::Antigravity { model, .. } => {
+                format!(
+                    "Gemini via Antigravity (your account) · {}",
+                    if model.is_empty() { "default model" } else { model }
+                )
+            }
+        }
+    }
+}
+
+/// The engine for the chosen provider, or why it is not ready. None for "no AI".
+pub fn connection(settings: &crate::settings::Settings) -> Result<Option<Engine>, String> {
     let Some(p) = provider(&settings.provider) else {
         return Ok(None);
     };
-    if p.id == "none" {
-        return Ok(None);
+    match p.id {
+        "none" => return Ok(None),
+        "claude-code" => {
+            let Some(exe) = crate::cli_ai::find_claude() else {
+                return Err(if crate::cli_ai::claude_cmd_only() {
+                    CLAUDE_NPM_ONLY.into()
+                } else {
+                    CLAUDE_MISSING.into()
+                });
+            };
+            let model = if settings.claude_model.trim().is_empty() {
+                "claude-opus-5-5".into()
+            } else {
+                settings.claude_model.trim().into()
+            };
+            return Ok(Some(Engine::ClaudeCode {
+                exe,
+                config_dir: settings.claude_config_dir.trim().into(),
+                model,
+            }));
+        }
+        "gemini-cli" => {
+            let exe = crate::cli_ai::find_agy().ok_or(AGY_MISSING)?;
+            return Ok(Some(Engine::Antigravity {
+                exe,
+                model: settings.gemini_cli_model.trim().into(),
+            }));
+        }
+        _ => {}
     }
     let base_url = match p.base_url {
         Some(u) => u.to_string(),
@@ -125,18 +195,22 @@ pub fn connection(settings: &crate::settings::Settings) -> Result<Option<Connect
     if model.is_empty() {
         return Err(format!("{}: no model chosen", p.title));
     }
-    Ok(Some(Connection {
+    Ok(Some(Engine::Http(Connection {
         provider: p,
         base_url,
         key,
         model,
-    }))
+    })))
 }
+
+pub const CLAUDE_MISSING: &str = "o Claude Code não está instalado neste PC. Instale pelo PowerShell com: irm https://claude.ai/install.ps1 | iex — depois entre na sua conta";
+pub const CLAUDE_NPM_ONLY: &str = "o Claude Code foi instalado pelo npm e o Prosa não achou o claude.exe. Instale pelo instalador oficial (no PowerShell: irm https://claude.ai/install.ps1 | iex)";
+pub const AGY_MISSING: &str = "o Antigravity CLI não está instalado neste PC. Instale pelo PowerShell com: irm https://antigravity.google/cli/install.ps1 | iex — depois rode agy e entre com a sua conta Google";
 
 pub const INSECURE: &str = "the address must start with https:// (http:// only for services on this PC, like Ollama), so the key and the text travel encrypted";
 
 pub fn generate(
-    conn: &Connection,
+    engine: &Engine,
     transcript: &str,
     context: &str,
     strings: &prosa_core::strings::MinutesStrings,
@@ -145,6 +219,17 @@ pub fn generate(
     let system = minutes::system_prompt(strings, glossary);
     let user = minutes::user_text(context, transcript);
     let schema = minutes::schema();
+    let conn = match engine {
+        Engine::Http(conn) => conn,
+        Engine::ClaudeCode { exe, config_dir, model } => {
+            let value = crate::cli_ai::claude_generate(exe, config_dir, model, &system, &user, minutes::TASK, &schema)?;
+            return minutes::decode(value).ok_or_else(|| "the minutes JSON was not in the expected format".into());
+        }
+        Engine::Antigravity { exe, model } => {
+            let value = crate::cli_ai::agy_generate(exe, model, &system, &user, &schema)?;
+            return minutes::decode(value).ok_or_else(|| "the minutes JSON was not in the expected format".into());
+        }
+    };
     let text = if conn.provider.id == "claude-api" {
         claude(conn, &system, &user, &schema)?
     } else {

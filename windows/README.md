@@ -6,7 +6,9 @@ outside the repository.
 
 - `prosa-core/`: the rules shared with the Mac (transcript, echo removal, glossary, `.md`,
   AI prompt and schema). No Windows, no UI: `cargo test -p prosa-core` runs anywhere.
-- `src-tauri/`: the app (Tauri 2): tray icon, WASAPI recording, whisper.cpp, AI services.
+- `src-tauri/`: the app (Tauri 2): tray icon, WASAPI recording, whisper.cpp, AI services
+  (keys over HTTP in `ai.rs`; the person's own account through the logged-in Claude Code or
+  Antigravity CLI in `cli_ai.rs`).
 - `ui/`: the settings window (plain HTML, no build step).
 - `scripts/`: icon drawing (on a Mac) and the local-path check run on every build.
 
