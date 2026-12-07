@@ -7,35 +7,115 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main>
-    <header>
-      <h1>Prosa <span id="version" class="muted"></span></h1>
-      <p class="lead">Grava a reunião (seu microfone e o som do computador) e escreve a ata <strong>neste PC</strong>. O áudio nunca sai daqui. Versão de teste.</p>
-    </header>
+  <!-- First run: one step at a time (the Mac's Onboarding). The blocks marked data-block are
+       shared with the settings page below and moved into the step that shows them. -->
+  <main id="wizard" hidden>
+    <div class="steps" id="dots"></div>
 
-    <section id="onboarding" hidden>
-      <h2>Antes de começar</h2>
+    <section class="step" data-step="welcome">
+      <h1>Boas-vindas ao Prosa</h1>
+      <p class="lead">O Prosa grava a reunião (o seu microfone e o som do computador) e escreve a ata <strong>neste PC</strong>. O áudio nunca sai daqui.</p>
+      <p>Em poucos passos, vamos testar o microfone e o som, baixar o modelo de fala e escolher o atalho do ditado. Leva uns dois minutos.</p>
+      <p class="muted small">Versão de teste <span class="version"></span>.</p>
+    </section>
+
+    <section class="step" data-step="mic">
+      <h1>O microfone</h1>
+      <p>Clique em <strong>Testar</strong> e fale normalmente por 4 segundos.</p>
+      <div class="row">
+        <button data-test="mic">Testar o microfone</button>
+        <div class="meter"><div data-meter></div></div>
+      </div>
+      <p class="result" hidden></p>
+      <p class="small help" hidden>Confira em <a href="#" data-open="sound">Configurações de som</a> qual microfone está escolhido como entrada, e em <a href="#" data-open="mic-privacy">Privacidade do microfone</a> se os aplicativos da área de trabalho podem usá-lo. Depois, teste de novo.</p>
+    </section>
+
+    <section class="step" data-step="system">
+      <h1>O som do computador</h1>
+      <p>Numa reunião on-line, as outras pessoas falam pelo som do computador. Clique em <strong>Testar</strong>: o Prosa toca um som curto e confere se consegue ouvi-lo. Deixe o volume ligado.</p>
+      <div class="row">
+        <button data-test="system">Testar o som</button>
+        <div class="meter"><div data-meter></div></div>
+      </div>
+      <p class="result" hidden></p>
+      <p class="small help" hidden>Confira em <a href="#" data-open="sound">Configurações de som</a> se a saída escolhida é a que você usa (alto-falante ou fone) e se o som não está mudo. Depois, teste de novo.</p>
+    </section>
+
+    <section class="step" data-step="model">
+      <h1>Idioma e modelo de fala</h1>
+      <div class="slot" data-slot="language"></div>
+      <div class="slot" data-slot="model"></div>
+      <p class="muted small">Você pode seguir enquanto baixa: o download continua.</p>
+    </section>
+
+    <section class="step" data-step="dictation">
+      <h1>Ditado</h1>
+      <div class="slot" data-slot="dictation"></div>
+      <p class="small">Para experimentar depois: abra o Bloco de Notas, <strong>segure</strong> o atalho, fale uma frase e solte. O texto leva alguns segundos para aparecer, e a barrinha embaixo da tela tem um botão para cancelar.</p>
+    </section>
+
+    <section class="step" data-step="ai">
+      <h1>Uma IA escreve o resumo?</h1>
+      <p>Sem IA, a ata traz a transcrição completa. Com IA, ela também traz resumo, decisões e tarefas. Só o <strong>texto</strong> da transcrição vai para a IA escolhida, nunca o áudio.</p>
+      <div class="slot" data-slot="ai"></div>
+    </section>
+
+    <section class="step" data-step="start">
+      <h1>Abrir com o Windows</h1>
+      <p>O Prosa fica no ícone da bandeja. Para o atalho do ditado funcionar sempre, ele precisa estar aberto.</p>
+      <label class="check"><input id="wizardAutostart" type="checkbox" checked> <span>Abrir o Prosa quando eu entrar no Windows</span></label>
+    </section>
+
+    <section class="step" data-step="done">
+      <h1>Tudo pronto!</h1>
       <ul>
         <li>O Prosa fica no <strong>ícone da bandeja</strong>, perto do relógio (talvez escondido na setinha <b>^</b>). É por ele que você inicia e para uma gravação.</li>
         <li>Quando o Prosa grava, o Windows <strong>não avisa</strong>: o ícone ganha um ponto vermelho. Avise as pessoas da reunião que ela está sendo gravada.</li>
-        <li>As atas ficam em <code id="minutesDir"></code>.</li>
-        <li id="onedrive" hidden class="warn">Sua pasta Documentos está no <strong>OneDrive</strong>: as atas (só texto, sem áudio) vão para a sua nuvem da Microsoft.</li>
+        <li id="doneDictation">Para ditar em qualquer aplicativo: <span id="doneShortcut"></span>. Toque para começar e toque de novo para parar, ou segure enquanto fala.</li>
+        <li>As atas ficam em <code class="minutesDir"></code>.</li>
+        <li class="warn onedrive" hidden>Sua pasta Documentos está no <strong>OneDrive</strong>: as atas (só texto, sem áudio) vão para a sua nuvem da Microsoft.</li>
+        <li>Para mudar algo depois: ícone da bandeja &gt; <strong>Configurações…</strong></li>
       </ul>
+      <p id="doneModel" class="warn" hidden>O modelo de fala ainda está sendo baixado. Espere terminar antes de gravar ou ditar.</p>
     </section>
 
-    <section>
-      <h2>1. Modelo de fala</h2>
-      <p>Para transcrever sem internet, o Prosa usa o Whisper (modelo <em>small</em>). Ele é baixado uma vez, de <span id="modelHost" class="muted"></span>, e conferido pelo SHA-256.</p>
-      <div class="row">
-        <span id="modelStatus" class="pill"></span>
-        <button id="download">Baixar o modelo (cerca de <span id="modelMb"></span> MB)</button>
-      </div>
-      <progress id="modelProgress" max="1" value="0" hidden></progress>
-      <p id="modelError" class="error" hidden></p>
-    </section>
+    <footer class="nav">
+      <button id="back" class="secondary">Voltar</button>
+      <span class="spacer"></span>
+      <span id="wizardError" class="error small"></span>
+      <button id="next">Continuar</button>
+    </footer>
+  </main>
 
+  <!-- Settings, after the first run. -->
+  <main id="settings" hidden>
+    <header>
+      <h1>Prosa <span class="version muted"></span></h1>
+      <p class="lead">Grava a reunião (seu microfone e o som do computador) e escreve a ata <strong>neste PC</strong>. O áudio nunca sai daqui. Versão de teste.</p>
+      <p id="justDone" class="ok" hidden>Configuração concluída. Pode fechar esta janela: o Prosa continua no ícone da bandeja.</p>
+    </header>
+    <section><h2>Idioma das reuniões e modelo de fala</h2><div class="slot" data-slot="language"></div><div class="slot" data-slot="model"></div></section>
+    <section><h2>Resumo por IA (opcional)</h2><div class="slot" data-slot="ai"></div></section>
+    <section><h2>Áudio</h2><div class="slot" data-slot="audio"></div></section>
+    <section><h2>Ditado</h2><div class="slot" data-slot="dictation"></div></section>
     <section>
-      <h2>2. Idioma das reuniões</h2>
+      <h2>Iniciar</h2>
+      <label class="check"><input id="autostart" type="checkbox"> <span>Abrir o Prosa quando eu entrar no Windows</span></label>
+    </section>
+    <footer>
+      <button id="save">Salvar</button>
+      <span id="saved" class="muted"></span>
+      <span class="spacer"></span>
+      <a href="#" data-open="minutes">Pasta das atas</a>
+      <a href="#" data-open="log">Registro de eventos</a>
+      <a href="#" id="redo">Refazer a configuração inicial</a>
+    </footer>
+  </main>
+
+  <!-- The shared blocks, moved into the wizard step or the settings section that shows them. -->
+  <div hidden id="blocks">
+    <div data-block="language">
+      <label for="language">Idioma falado nas reuniões</label>
       <select id="language">
         <option value="pt">Português</option>
         <option value="en">English</option>
@@ -44,14 +124,23 @@
         <option value="de">Deutsch</option>
         <option value="it">Italiano</option>
       </select>
-    </section>
+    </div>
 
-    <section>
-      <h2>3. Resumo por IA (opcional)</h2>
-      <p>Sem IA, a ata traz só a transcrição. Com IA, o <strong>texto</strong> da transcrição (nunca o áudio) vai para o serviço escolhido, com a sua chave.</p>
+    <div data-block="model">
+      <p>Para transcrever sem internet, o Prosa usa o Whisper (modelo <em>small</em>). Ele é baixado uma vez, de <span id="modelHost" class="muted"></span>, e conferido pelo SHA-256.</p>
+      <div class="row">
+        <span id="modelStatus" class="pill"></span>
+        <button id="download">Baixar o modelo (cerca de <span id="modelMb"></span> MB)</button>
+      </div>
+      <progress id="modelProgress" max="1" value="0" hidden></progress>
+      <p id="modelError" class="error" hidden></p>
+    </div>
+
+    <div data-block="ai">
+      <label for="provider">Quem escreve o resumo</label>
       <select id="provider"></select>
+      <p id="providerNote" class="muted small"></p>
       <div id="cliFields" hidden>
-        <p class="muted small" id="cliHelp"></p>
         <label id="dirRow">Pasta da conta no Claude Code (opcional)
           <input id="claudeDir" spellcheck="false" placeholder="em branco: a conta padrão (%USERPROFILE%\.claude)">
         </label>
@@ -60,6 +149,10 @@
           <span id="cliStatus" class="muted"></span>
         </div>
         <p id="cliWarning" class="warn" hidden></p>
+        <div id="cliLoginRow" class="row" hidden>
+          <button id="cliLogin">Entrar na conta</button>
+          <span class="muted small">Abre uma janela do PowerShell e o navegador. Depois de entrar, volte aqui e clique em Verificar a conta.</span>
+        </div>
         <div id="cliCommandRow" hidden>
           <p class="small" id="cliCommandText"></p>
           <div class="row">
@@ -79,36 +172,44 @@
           <input id="model" list="models" spellcheck="false" placeholder="ex.: claude-opus-5-5">
           <datalist id="models"></datalist>
         </label>
-        <div class="row">
+        <div class="row" id="testRow">
           <button id="test" class="secondary">Testar a conexão</button>
           <span id="testResult" class="muted"></span>
         </div>
         <p id="keyNote" class="muted small">A chave fica no Gerenciador de Credenciais do Windows, só neste computador.</p>
       </div>
-    </section>
+      <div id="summaryTestRow" class="row" hidden>
+        <button id="summaryTest">Testar o resumo</button>
+        <span class="muted small">Escreve a ata de uma conversa inventada de três falas, como depois de uma reunião. Pode levar até um minuto.</span>
+      </div>
+      <p id="summaryResult" class="result" hidden></p>
+    </div>
 
-    <section>
-      <h2>4. Áudio</h2>
+    <div data-block="audio">
       <label class="check"><input id="separateVoices" type="checkbox"> <span>Separar as pessoas da reunião pela voz ([Pessoa 1], [Pessoa 2]…), no próprio PC. Na primeira reunião, o Prosa baixa os modelos de voz (cerca de 33 MB, uma vez só)</span></label>
       <label class="check"><input id="keepAudio" type="checkbox"> <span>Guardar o áudio das reuniões (WAV, cerca de 230 MB por hora) na pasta <code>Audio</code>, ao lado das atas</span></label>
-    </section>
+      <div class="row">
+        <button class="secondary" data-test="mic">Testar o microfone</button>
+        <button class="secondary" data-test="system">Testar o som do computador</button>
+        <div class="meter"><div data-meter></div></div>
+      </div>
+      <p class="result" hidden></p>
+      <p class="small help" hidden>Confira em <a href="#" data-open="sound">Configurações de som</a> os aparelhos escolhidos e em <a href="#" data-open="mic-privacy">Privacidade do microfone</a> se os aplicativos da área de trabalho podem usar o microfone.</p>
+    </div>
 
-    <section>
-      <h2>5. Ditado</h2>
+    <div data-block="dictation">
       <label class="check"><input id="dictationEnabled" type="checkbox"> <span>Ditar em qualquer aplicativo com um atalho: toque para começar e toque de novo para parar, ou segure enquanto fala e solte para parar. O texto é colado onde está o cursor</span></label>
-      <div class="row"><label for="dictationShortcut">Atalho</label><input id="dictationShortcut" type="text" spellcheck="false" placeholder="Ctrl+Alt+Space"></div>
-      <p class="muted small">Ctrl, Alt, Shift ou Win com uma tecla, por exemplo <code>Ctrl+Alt+Space</code> (o padrão) ou <code>Ctrl+Win+D</code>.</p>
-      <label class="check"><input id="dictationCleanUp" type="checkbox"> <span>Pedir à IA escolhida acima que corrija o texto ditado antes de colar (só o texto sai do PC; se você digitar ou clicar enquanto isso, o texto é colado sem a correção)</span></label>
-    </section>
+      <div class="row">
+        <span>Atalho</span>
+        <div id="shortcut" class="recorder" role="button" tabindex="0" title="Clique e pressione as teclas do novo atalho"></div>
+        <span id="shortcutHint" class="muted small">Clique e pressione as teclas do novo atalho</span>
+      </div>
+      <p id="shortcutError" class="error small" hidden></p>
+      <p id="shortcutWarn" class="warn small" hidden></p>
+      <label class="check"><input id="dictationCleanUp" type="checkbox"> <span>Pedir à IA escolhida que corrija o texto ditado antes de colar (só o texto sai do PC; se você digitar ou clicar enquanto isso, o texto é colado sem a correção)</span></label>
+    </div>
+  </div>
 
-    <footer>
-      <button id="save">Salvar</button>
-      <span id="saved" class="muted"></span>
-      <span class="spacer"></span>
-      <a href="#" id="openMinutes">Pasta das atas</a>
-      <a href="#" id="openLog">Registro de eventos</a>
-    </footer>
-  </main>
   <script src="app.js"></script>
 </body>
 </html>

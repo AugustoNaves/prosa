@@ -143,22 +143,28 @@ impl Shortcut {
                 "win" | "windows" | "super" | "meta" => s.win = true,
                 _ => {
                     if !s.key.is_empty() {
-                        return Err(format!("only one key besides Ctrl, Alt, Shift and Win (\"{text}\")"));
+                        return Err(format!("use só uma tecla além de Ctrl, Alt, Shift e Win (\"{text}\")"));
                     }
-                    s.key = normalize_key(part).ok_or_else(|| format!("unknown key \"{part}\""))?;
+                    s.key = normalize_key(part).ok_or_else(|| format!("a tecla \"{part}\" não pode ser usada (use uma letra, um número, F1–F24, Espaço, Insert, Pause, Home, End, PageUp ou PageDown)"))?;
                 }
             }
         }
         if s.key.is_empty() {
-            return Err("the shortcut needs a key besides Ctrl, Alt, Shift and Win".into());
+            return Err("o atalho precisa de uma tecla além de Ctrl, Alt, Shift e Win".into());
         }
         let modifiers = [s.ctrl, s.alt, s.shift, s.win].iter().filter(|m| **m).count();
         let function_key = s.key.starts_with('F') && s.key.len() > 1;
         if modifiers == 0 && !function_key && !matches!(s.key.as_str(), "Pause" | "ScrollLock") {
-            return Err("use at least one of Ctrl, Alt or Win, so the shortcut does not get in the way of typing".into());
+            return Err("use pelo menos Ctrl, Alt ou Win junto, para o atalho não atrapalhar a digitação".into());
         }
         if s.shift && modifiers == 1 && !function_key {
-            return Err("Shift alone types capitals: add Ctrl, Alt or Win".into());
+            return Err("Shift sozinho só faz maiúsculas: junte Ctrl, Alt ou Win".into());
+        }
+        if s.win && !s.ctrl && !s.alt && s.key.len() == 1 {
+            return Err("o Windows usa Win + letra ou número para os próprios atalhos: junte Ctrl ou Alt".into());
+        }
+        if s.win && s.ctrl && !s.alt && !s.shift && ["D", "O", "C", "S", "N", "F4"].contains(&s.key.as_str()) {
+            return Err(format!("o Windows já usa Ctrl+Win+{}: escolha outro", s.key));
         }
         Ok(s)
     }
@@ -246,7 +252,13 @@ mod tests {
         assert!(s.ctrl && s.alt && !s.shift && !s.win);
         assert_eq!(s.virtual_key(), 0x20);
         assert_eq!(s.to_string(), "Ctrl+Alt+Space");
-        assert_eq!(Shortcut::parse("win + shift + d").unwrap().to_string(), "Shift+Win+D");
+        assert_eq!(
+            Shortcut::parse("win + shift + ctrl + k").unwrap().to_string(),
+            "Ctrl+Shift+Win+K"
+        );
+        assert!(Shortcut::parse("Win+D").is_err());
+        assert!(Shortcut::parse("Ctrl+Win+D").is_err());
+        assert!(Shortcut::parse("Win+F9").is_ok());
         assert_eq!(Shortcut::parse("F9").unwrap().virtual_key(), 0x78);
         assert!(Shortcut::parse("D").is_err());
         assert!(Shortcut::parse("Shift+D").is_err());

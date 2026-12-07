@@ -14,6 +14,7 @@ mod paths;
 mod pipeline;
 mod session;
 mod settings;
+mod setup;
 mod voices;
 mod wav;
 mod winput;
@@ -73,6 +74,15 @@ fn main() {
                 }
             }
         }
+        // Support: writes the minutes of an invented two-line meeting with the AI chosen in
+        // Settings, the same way as after a meeting, and says how long it took or what failed.
+        Some("--test-summary") => match setup::test_summary(&settings::Settings::load()) {
+            Ok(t) => println!("ok seconds={:.1} engine={} summary={}", t.seconds, t.label, t.summary),
+            Err(e) => {
+                println!("error: {e}");
+                std::process::exit(1);
+            }
+        },
         _ => app::run(),
     }
 }

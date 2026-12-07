@@ -79,6 +79,16 @@ pub fn download_model(progress: impl Fn(u64, u64)) -> Result<(), String> {
     Ok(())
 }
 
+/// When to give up on a transcription: a time limit (default: 6× the audio plus 10 minutes) and a
+/// flag the person can raise to cancel it.
+#[derive(Default, Clone)]
+pub struct Stop {
+    pub limit: Option<Duration>,
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+pub const CANCELLED: &str = "cancelado";
+
 pub struct Transcribed {
     pub phrase: Phrase,
     pub seconds: f64,
@@ -91,6 +101,7 @@ pub fn transcribe(
     language: &str,
     audio_seconds: f64,
     threads: usize,
+    stop: &Stop,
     progress: impl Fn(u32),
 ) -> Result<Transcribed, String> {
     let cli = crate::paths::helper("whisper-cli");
@@ -142,21 +153,31 @@ pub fn transcribe(
     let started = Instant::now();
     let mut child = command.spawn().map_err(|e| format!("could not start whisper-cli: {e}"))?;
 
-    // A generous limit: 6× the audio plus 10 minutes, so a stuck process does not hang forever.
-    let limit = Duration::from_secs_f64(audio_seconds * 6.0 + 600.0);
+    let limit = stop
+        .limit
+        .unwrap_or_else(|| Duration::from_secs_f64(audio_seconds * 6.0 + 600.0));
     let pid = child.id();
     let watchdog_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let timed_out = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let done = watchdog_done.clone();
+        let timed_out = timed_out.clone();
+        let cancel = stop.cancel.clone();
         std::thread::spawn(move || {
             let start = Instant::now();
             while !done.load(std::sync::atomic::Ordering::Relaxed) {
-                if start.elapsed() > limit {
-                    crate::log::error(format!("whisper-cli took longer than {} s: stopping it.", limit.as_secs()));
+                if cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+                    crate::log::info("whisper-cli: cancelled, stopping it.");
                     kill(pid);
                     break;
                 }
-                std::thread::sleep(Duration::from_secs(1));
+                if start.elapsed() > limit {
+                    crate::log::error(format!("whisper-cli took longer than {} s: stopping it.", limit.as_secs()));
+                    timed_out.store(true, std::sync::atomic::Ordering::Relaxed);
+                    kill(pid);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
             }
         });
     }
@@ -189,6 +210,19 @@ pub fn transcribe(
     let status = child.wait().map_err(|e| e.to_string())?;
     watchdog_done.store(true, std::sync::atomic::Ordering::Relaxed);
     let seconds = started.elapsed().as_secs_f64();
+    if stop
+        .cancel
+        .as_ref()
+        .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+    {
+        return Err(CANCELLED.into());
+    }
+    if timed_out.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(format!(
+            "a transcrição passou do limite de {} s e foi interrompida (o processador pode ser lento demais para o modelo)",
+            limit.as_secs()
+        ));
+    }
     if !status.success() {
         // 0xC000001D: illegal instruction. whisper-cli is built for processors with AVX2.
         if status.code() == Some(0xC000_001Du32 as i32) {

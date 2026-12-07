@@ -131,7 +131,10 @@ impl Engine {
     pub fn label(&self) -> String {
         match self {
             Engine::Http(c) => c.label(),
-            Engine::ClaudeCode { model, .. } => format!("Claude Code (your account) · {model}"),
+            Engine::ClaudeCode { model, .. } => format!(
+                "Claude Code (your account) · {}",
+                if model.is_empty() { "account default" } else { model }
+            ),
             Engine::Antigravity { model, .. } => {
                 format!(
                     "Gemini via Antigravity (your account) · {}",
@@ -157,11 +160,8 @@ pub fn connection(settings: &crate::settings::Settings) -> Result<Option<Engine>
                     CLAUDE_MISSING.into()
                 });
             };
-            let model = if settings.claude_model.trim().is_empty() {
-                "claude-opus-5-5".into()
-            } else {
-                settings.claude_model.trim().into()
-            };
+            // Empty: the account's own default model (no --model).
+            let model = settings.claude_model.trim().to_string();
             return Ok(Some(Engine::ClaudeCode {
                 exe,
                 config_dir: settings.claude_config_dir.trim().into(),

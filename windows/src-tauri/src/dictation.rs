@@ -26,8 +26,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 // MARK: - Microphone
 
-/// Seconds since the first block, sample rate, mono samples.
-type Block = (f64, u32, Vec<f32>);
+/// Sample rate, mono samples.
+type Block = (u32, Vec<f32>);
 
 /// The microphone, recorded to a 16 kHz WAV on its own thread.
 struct MicCapture {
@@ -35,6 +35,14 @@ struct MicCapture {
     thread: Option<JoinHandle<Result<f64, String>>>,
     sent_sound: Arc<AtomicBool>,
     path: PathBuf,
+}
+
+/// Writes the blocks one after the other, ignoring the device's timestamps: a dictation has one
+/// track, so there is nothing to line up, and a device with odd timestamps must never make the
+/// file longer than what was said (a long file would take long to transcribe).
+fn push_in_order(writer: &mut TrackWriter, rate: u32, samples: &[f32]) {
+    let time = writer.stats.samples as f64 / 16_000.0;
+    writer.push(time, rate, samples);
 }
 
 impl MicCapture {
@@ -60,23 +68,16 @@ impl MicCapture {
                     let channels = config.channels.max(1) as usize;
                     let rate = config.sample_rate.0;
                     let (tx, rx) = mpsc::channel();
-                    let origin: Arc<Mutex<Option<cpal::StreamInstant>>> = Arc::new(Mutex::new(None));
                     let stream = device
                         .build_input_stream_raw(
                             &config,
                             format,
-                            move |data: &cpal::Data, info: &cpal::InputCallbackInfo| {
-                                let capture = info.timestamp().capture;
-                                let time = {
-                                    let mut o = origin.lock().unwrap_or_else(|e| e.into_inner());
-                                    let start = *o.get_or_insert(capture);
-                                    capture.duration_since(&start).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-                                };
+                            move |data: &cpal::Data, _: &cpal::InputCallbackInfo| {
                                 let samples = crate::audio::to_mono(data, channels);
                                 if samples.iter().any(|s| s.abs() > 0.0001) {
                                     sound.store(true, Ordering::Relaxed);
                                 }
-                                let _ = tx.send((time, rate, samples));
+                                let _ = tx.send((rate, samples));
                             },
                             |err| crate::log::error(format!("Dictation: microphone error: {err}")),
                             None,
@@ -95,7 +96,7 @@ impl MicCapture {
                 let _ = ready_tx.send(Ok(name));
                 loop {
                     match rx.recv_timeout(Duration::from_millis(50)) {
-                        Ok((time, rate, samples)) => writer.push(time, rate, &samples),
+                        Ok((rate, samples)) => push_in_order(&mut writer, rate, &samples),
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
@@ -104,8 +105,8 @@ impl MicCapture {
                     }
                 }
                 drop(stream);
-                while let Ok((time, rate, samples)) = rx.try_recv() {
-                    writer.push(time, rate, &samples);
+                while let Ok((rate, samples)) = rx.try_recv() {
+                    push_in_order(&mut writer, rate, &samples);
                 }
                 let stats = writer.finish()?;
                 Ok(stats.seconds())
@@ -148,7 +149,7 @@ pub const HUD: &str = "hud";
 pub fn create_hud(app: &AppHandle) {
     let built = tauri::WebviewWindowBuilder::new(app, HUD, tauri::WebviewUrl::App("hud.html".into()))
         .title("Prosa")
-        .inner_size(260.0, 44.0)
+        .inner_size(340.0, 44.0)
         .decorations(false)
         .resizable(false)
         .skip_taskbar(true)
@@ -248,6 +249,8 @@ pub struct Dictation {
     /// Counts dictations, so the 10-minute limit never stops a newer one.
     generation: std::sync::atomic::AtomicU64,
     hotkey: Mutex<Option<crate::winput::Hotkey>>,
+    /// Raised by "Cancelar" while the text is being written.
+    cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl Default for Dictation {
@@ -257,6 +260,7 @@ impl Default for Dictation {
             start_when_done: AtomicBool::new(false),
             generation: std::sync::atomic::AtomicU64::new(0),
             hotkey: Mutex::new(None),
+            cancel: Mutex::new(None),
         }
     }
 }
@@ -287,10 +291,17 @@ pub fn apply_settings(app: &AppHandle, settings: &crate::settings::Settings) -> 
         Err(e) => {
             crate::log::error(format!("Dictation: could not register {shortcut} ({e})."));
             Err(format!(
-                "o atalho {shortcut} não pôde ser registrado (outro aplicativo já deve usá-lo): escolha outro em Configurações"
+                "o atalho {shortcut} já é usado por outro aplicativo ou pelo Windows: escolha outro"
             ))
         }
     }
+}
+
+/// Lets the shortcut's keys through (while a new shortcut is being recorded).
+pub fn pause(app: &AppHandle) {
+    let state = app.state::<Dictation>();
+    *state.hotkey.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::log::info("Dictation: shortcut paused while a new one is recorded.");
 }
 
 fn key_down(app: &AppHandle) {
@@ -385,46 +396,110 @@ fn stop(app: &AppHandle, why: &str) {
         return;
     };
     drop(phase);
-    let stopped = Instant::now();
+    let held = pressed.elapsed().as_secs_f64();
     let sent_sound = capture.sent_sound();
     let path = capture.path.clone();
+    hud_show(app, "writing", "Escrevendo…");
     let recorded = capture.stop();
+    let stopped = Instant::now();
     crate::log::info(format!(
-        "Dictation stopped after {:.1} s ({}, {why}).",
-        pressed.elapsed().as_secs_f64(),
-        if hands_free { "hands-free" } else { "held" }
+        "Dictation stopped after {held:.1} s ({}, {why}); {}.",
+        if hands_free { "hands-free" } else { "held" },
+        match &recorded {
+            Ok(seconds) => format!("{seconds:.1} s recorded"),
+            Err(e) => format!("the recording failed: {e}"),
+        }
     ));
     if !sent_sound {
         crate::log::info("Dictation: the microphone sent only silence.");
     }
-    hud_show(app, "writing", "Escrevendo…");
+    let cancel = Arc::new(AtomicBool::new(false));
+    *state.cancel.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
     let handle = app.clone();
     std::thread::spawn(move || {
         let settings = crate::app::current_settings(&handle);
-        let result = recorded.and_then(|seconds| finish(&path, seconds, stopped, &settings));
+        let progress = |percent: u32| hud_show(&handle, "writing", &format!("Escrevendo… {percent}%"));
+        let result = match recorded {
+            Ok(_) if !sent_sound => {
+                Err("o microfone só mandou silêncio (confira se ele está ligado e escolhido no Windows)".to_string())
+            }
+            Ok(seconds) => finish(&path, seconds, stopped, &settings, &cancel, &progress),
+            Err(e) => Err(format!("a gravação falhou ({e})")),
+        };
         let _ = std::fs::remove_file(&path);
+        *handle.state::<Dictation>().cancel.lock().unwrap_or_else(|e| e.into_inner()) = None;
         match result {
-            Ok(Delivered::Pasted) | Ok(Delivered::Nothing) => {}
-            Ok(Delivered::Copied(reason)) => crate::app::notify_from(
-                &handle,
-                "Ditado copiado",
-                &format!("Não deu para colar ({reason}). O texto está na área de transferência: use Ctrl+V."),
-            ),
+            Ok(Delivered::Pasted) => ready(&handle, None),
+            Ok(Delivered::Nothing) => ready(&handle, Some("Nada foi reconhecido.")),
+            Ok(Delivered::Copied(reason)) => {
+                crate::app::notify_from(
+                    &handle,
+                    "Ditado copiado",
+                    &format!("Não deu para colar ({reason}). O texto está na área de transferência: use Ctrl+V."),
+                );
+                ready(&handle, Some("Copiado: use Ctrl+V"));
+            }
+            Err(e) if e == crate::engine::CANCELLED => {
+                crate::log::info("Dictation: cancelled.");
+                ready(&handle, Some("Cancelado."));
+            }
             Err(e) => {
                 crate::log::error(format!("Dictation failed: {e}"));
-                crate::app::notify_from(&handle, "Ditado", &format!("O ditado falhou: {e}"));
+                crate::app::notify_from(&handle, "O ditado não deu certo", &e);
+                ready(&handle, Some("Não deu certo: veja o aviso"));
             }
         }
-        ready(&handle);
     });
 }
 
-fn ready(app: &AppHandle) {
+/// Back to idle. With a message, the indicator shows it for a moment before hiding.
+fn ready(app: &AppHandle, message: Option<&str>) {
     let state = app.state::<Dictation>();
     *state.phase.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Idle;
-    hud_hide(app);
+    match message {
+        Some(text) => {
+            hud_show(app, "done", text);
+            let handle = app.clone();
+            let generation = state.generation.load(Ordering::Relaxed);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(2500));
+                let state = handle.state::<Dictation>();
+                let idle = matches!(*state.phase.lock().unwrap_or_else(|e| e.into_inner()), Phase::Idle);
+                if idle && state.generation.load(Ordering::Relaxed) == generation {
+                    hud_hide(&handle);
+                }
+            });
+        }
+        None => hud_hide(app),
+    }
     if state.start_when_done.swap(false, Ordering::Relaxed) {
         start(app);
+    }
+}
+
+/// "Cancelar" (the indicator's button, or the tray): while listening, the recording is thrown
+/// away; while writing, the transcription is stopped and nothing is pasted.
+pub fn cancel(app: &AppHandle) {
+    let state = app.state::<Dictation>();
+    let mut phase = state.phase.lock().unwrap_or_else(|e| e.into_inner());
+    if let Phase::Listening { .. } = &*phase {
+        if let Phase::Listening { capture, .. } = std::mem::replace(&mut *phase, Phase::Idle) {
+            drop(phase);
+            state.generation.fetch_add(1, Ordering::Relaxed);
+            let path = capture.path.clone();
+            let _ = capture.stop();
+            let _ = std::fs::remove_file(path);
+            crate::log::info("Dictation: cancelled while listening.");
+            ready(app, Some("Cancelado."));
+        }
+        return;
+    }
+    drop(phase);
+    state.start_when_done.store(false, Ordering::Relaxed);
+    let flag = state.cancel.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(flag) = flag {
+        flag.store(true, Ordering::Relaxed);
+        hud_show(app, "writing", "Cancelando…");
     }
 }
 
@@ -441,8 +516,10 @@ pub fn finish(
     seconds: f64,
     stopped: Instant,
     settings: &crate::settings::Settings,
+    cancel: &Arc<AtomicBool>,
+    progress: &dyn Fn(u32),
 ) -> Result<Delivered, String> {
-    let text = transcribe(path, seconds, &settings.language)?;
+    let text = transcribe(path, seconds, &settings.language, Some(cancel.clone()), progress)?;
     crate::log::info(format!(
         "Measurement: dictation of {seconds:.1} s, text ready {:.2} s after stopping ({} words).",
         stopped.elapsed().as_secs_f64(),
@@ -457,6 +534,9 @@ pub fn finish(
     } else {
         text
     };
+    if cancel.load(Ordering::Relaxed) {
+        return Err(crate::engine::CANCELLED.into());
+    }
     match crate::winput::paste(&text) {
         Ok(()) => {
             crate::log::info(format!(
@@ -475,13 +555,32 @@ pub fn finish(
     }
 }
 
+/// The time a dictation's transcription may take: 4× the audio plus 45 s (on the CI's 4 cores it
+/// took about as long as the audio for 10 s, half of it for 60 s).
+pub fn time_limit(seconds: f64) -> Duration {
+    Duration::from_secs_f64(45.0 + seconds * 4.0)
+}
+
 /// The recognized text of a dictation WAV, with the glossary's corrections.
-pub fn transcribe(path: &std::path::Path, seconds: f64, language: &str) -> Result<String, String> {
+pub fn transcribe(
+    path: &std::path::Path,
+    seconds: f64,
+    language: &str,
+    cancel: Option<Arc<AtomicBool>>,
+    progress: &dyn Fn(u32),
+) -> Result<String, String> {
     if seconds < 0.3 {
         return Ok(String::new());
     }
     let relative = crate::engine::relative_to_data(path).ok_or("the dictation is outside the data folder")?;
-    let result = crate::engine::transcribe(&relative, language, seconds, crate::machine::dictation_threads(), |_| {})?;
+    let threads = crate::machine::dictation_threads();
+    crate::log::info(format!("Dictation: transcribing {seconds:.1} s with {threads} threads."));
+    let stop = crate::engine::Stop {
+        limit: Some(time_limit(seconds)),
+        cancel,
+    };
+    let result = crate::engine::transcribe(&relative, language, seconds, threads, &stop, progress)?;
+    crate::log::info(format!("Dictation: whisper took {:.1} s.", result.seconds));
     let words: Vec<&str> = result.phrase.words.iter().map(|w| w.text.as_str()).collect();
     let raw = rules::one_line(&words);
     let glossary = std::fs::read_to_string(crate::paths::glossary_file())
@@ -555,7 +654,7 @@ pub fn cli(wav: &std::path::Path) -> Result<String, String> {
     let path = crate::paths::data_dir().join(inside);
     let (seconds, _) = crate::wav::measure(&path)?;
     let stopped = Instant::now();
-    let text = transcribe(&path, seconds, &settings.language)?;
+    let text = transcribe(&path, seconds, &settings.language, None, &|_| {})?;
     let ready = stopped.elapsed().as_secs_f64();
     Ok(format!(
         "audio={seconds:.1} ready={ready:.2} words={} text={text}",

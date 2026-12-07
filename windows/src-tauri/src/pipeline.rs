@@ -67,9 +67,14 @@ pub fn process(dir: &Path, settings: &Settings, progress: &dyn Fn(String)) -> Re
             "meeting"
         };
         progress(format!("{} ({who})…", if pt { "Transcrevendo" } else { "Transcribing" }));
-        let result = crate::engine::transcribe(&relative, s.code, seconds, crate::machine::whisper_threads(), |p| {
-            progress(format!("{} ({who}) {p}%", if pt { "Transcrevendo" } else { "Transcribing" }))
-        })?;
+        let result = crate::engine::transcribe(
+            &relative,
+            s.code,
+            seconds,
+            crate::machine::whisper_threads(),
+            &crate::engine::Stop::default(),
+            |p| progress(format!("{} ({who}) {p}%", if pt { "Transcrevendo" } else { "Transcribing" })),
+        )?;
         crate::log::info(format!(
             "Measurement: {label} track, {seconds:.1} s of audio transcribed in {:.1} s (ratio {:.2}), {} words, {} threads.",
             result.seconds,

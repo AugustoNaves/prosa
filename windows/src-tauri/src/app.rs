@@ -75,7 +75,14 @@ pub fn run() {
             test_ai,
             cli_status,
             open_path,
-            finish_onboarding
+            finish_onboarding,
+            cancel_dictation,
+            level_test,
+            set_autostart,
+            claude_login,
+            test_summary,
+            dictation_pause,
+            set_dictation_shortcut
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -117,6 +124,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let folder = MenuItem::with_id(app, "folder", "Abrir a pasta das atas", true, None::<&str>)?;
     let pending = MenuItem::with_id(app, "pending", "Processar gravações pendentes", false, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Configurações…", true, None::<&str>)?;
+    let cancel = MenuItem::with_id(app, "cancel-dictation", "Cancelar o ditado", true, None::<&str>)?;
     let log = MenuItem::with_id(app, "log", "Abrir o registro de eventos", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -129,6 +137,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &last,
             &folder,
             &pending,
+            &cancel,
             &PredefinedMenuItem::separator(app)?,
             &settings,
             &log,
@@ -152,6 +161,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 open_in_system(&crate::paths::minutes_dir());
             }
             "pending" => process_pending(app),
+            "cancel-dictation" => crate::dictation::cancel(app),
             "settings" => open_settings(app),
             "log" => open_in_system(&crate::paths::log_file()),
             "quit" => app.exit(0),
@@ -396,7 +406,7 @@ fn start_worker(app: AppHandle, queue: mpsc::Receiver<PathBuf>) {
                             "Transcrição pronta (sem resumo por IA). Abra pelo ícone do Prosa: “Abrir a última ata”.".to_string()
                         } else {
                             format!(
-                                "Transcrição pronta, mas o resumo falhou: {}",
+                                "Transcrição pronta, mas o resumo não saiu: {}. Para resolver: Configurações > Resumo por IA > “Testar o resumo”.",
                                 outcome.failure.unwrap_or_default()
                             )
                         };
@@ -507,6 +517,7 @@ fn get_state(state: tauri::State<'_, State>) -> Value {
         "minutesDir": crate::paths::minutes_dir(),
         "onedrive": crate::paths::minutes_in_onedrive(),
         "logFile": crate::paths::log_file(),
+        "autostart": crate::setup::autostart(),
     })
 }
 
@@ -546,6 +557,11 @@ fn save_settings(app: AppHandle, state: tauri::State<'_, State>, settings: Setti
         crate::dictation::apply_settings(&app, &settings).map_err(|e| format!("as configurações foram salvas, mas {e}"))?;
     }
     Ok(())
+}
+
+#[tauri::command]
+fn cancel_dictation(app: AppHandle) {
+    crate::dictation::cancel(&app);
 }
 
 #[tauri::command]
@@ -627,7 +643,7 @@ async fn test_ai(provider: String, url: String, key: String) -> Result<Value, St
 async fn cli_status(provider: String, folder: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || match provider.as_str() {
         "claude-code" => {
-            let login = crate::cli_ai::claude_login_command(&folder);
+            let login = crate::cli_ai::claude_login_command(&folder, crate::cli_ai::find_claude().as_deref());
             match crate::cli_ai::claude_account(&folder) {
                 None => {
                     let message = if crate::cli_ai::claude_cmd_only() { crate::ai::CLAUDE_NPM_ONLY } else { crate::ai::CLAUDE_MISSING };
@@ -668,7 +684,82 @@ fn open_path(which: String) {
         }
         "log" => crate::paths::log_file(),
         "logs" => crate::paths::logs_dir(),
+        // Windows settings pages, for the microphone and sound steps.
+        "sound" => PathBuf::from("ms-settings:sound"),
+        "mic-privacy" => PathBuf::from("ms-settings:privacy-microphone"),
         _ => return,
     };
     open_in_system(&path);
+}
+
+/// The loudest sound heard in a few seconds, from the microphone or from what the computer plays;
+/// the meter follows the "level" event. Nothing is recorded to disk.
+#[tauri::command]
+async fn level_test(app: AppHandle, kind: String, seconds: f64) -> Result<Value, String> {
+    if kind != "mic" && kind != "system" {
+        return Err("unknown kind".into());
+    }
+    let seconds = seconds.clamp(1.0, 10.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit = |level: f32| {
+            let _ = app.emit("level", json!({"kind": kind, "level": level}));
+        };
+        let (device, loudest) = crate::setup::level_test(&kind, seconds, &emit)?;
+        Ok(json!({"device": device, "loudest": loudest}))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn set_autostart(on: bool) -> Result<(), String> {
+    crate::setup::set_autostart(on)
+}
+
+#[tauri::command]
+fn claude_login(folder: String) -> Result<(), String> {
+    crate::setup::open_claude_login(&folder)
+}
+
+/// A real summary of an invented meeting with the AI in `settings` (not yet saved, perhaps).
+#[tauri::command]
+async fn test_summary(settings: Settings) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let t = crate::setup::test_summary(&settings)?;
+        Ok(json!({"label": t.label, "seconds": t.seconds, "summary": t.summary}))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// While the shortcut is being recorded, the registered one must let the keys through.
+#[tauri::command]
+fn dictation_pause(app: AppHandle, paused: bool) -> Result<(), String> {
+    if paused {
+        crate::dictation::pause(&app);
+        Ok(())
+    } else {
+        crate::dictation::apply_settings(&app, &current_settings(&app))
+    }
+}
+
+/// Records a new dictation shortcut: checked, registered (so another app using it shows up now),
+/// then saved. On failure the previous one stays.
+#[tauri::command]
+fn set_dictation_shortcut(app: AppHandle, state: tauri::State<'_, State>, shortcut: String) -> Result<String, String> {
+    let parsed = prosa_core::dictation::Shortcut::parse(&shortcut)?;
+    let mut settings = current_settings(&app);
+    let previous = settings.clone();
+    settings.dictation_shortcut = parsed.to_string();
+    settings.dictation_enabled = true;
+    if let Err(e) = crate::dictation::apply_settings(&app, &settings) {
+        let _ = crate::dictation::apply_settings(&app, &previous);
+        return Err(e);
+    }
+    settings.save()?;
+    if let Ok(mut s) = state.settings.lock() {
+        *s = settings.clone();
+    }
+    crate::log::info(format!("Dictation shortcut set to {}.", settings.dictation_shortcut));
+    Ok(settings.dictation_shortcut)
 }

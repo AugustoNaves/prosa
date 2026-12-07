@@ -89,8 +89,6 @@ pub fn claude_args(task: &str, system: &str, model: &str, fast: bool, schema: Op
         "json",
         "--system-prompt",
         system,
-        "--model",
-        model,
         "--effort",
         if fast { "low" } else { "medium" },
         "--tools",
@@ -102,6 +100,12 @@ pub fn claude_args(task: &str, system: &str, model: &str, fast: bool, schema: Op
     .iter()
     .map(|s| s.to_string())
     .collect();
+    // Empty: the account's own default model.
+    if !model.trim().is_empty() {
+        let at = args.iter().position(|a| a == "--effort").unwrap_or(args.len());
+        args.insert(at, model.trim().to_string());
+        args.insert(at, "--model".into());
+    }
     if let Some(schema) = schema {
         args.push("--json-schema".into());
         args.push(schema.to_string());
@@ -148,13 +152,21 @@ pub fn claude_env(current: &BTreeMap<String, String>, config_dir: &str) -> EnvPl
     plan
 }
 
-/// What to type in PowerShell to log in to the chosen account.
-pub fn claude_login_command(config_dir: &str) -> String {
+/// What to type in PowerShell to log in to the chosen account. With the program's full path when
+/// it is known: the official installer does not add Claude Code to the PATH.
+pub fn claude_login_command(config_dir: &str, exe: Option<&Path>) -> String {
     let folder = config_dir.trim();
+    let program = match exe {
+        Some(p) => format!("& '{}'", p.display().to_string().replace('\'', "''")),
+        None => "claude".into(),
+    };
     if folder.is_empty() {
-        "claude auth login".into()
+        format!("{program} auth login")
     } else {
-        format!("$env:CLAUDE_CONFIG_DIR = '{}'; claude auth login", folder.replace('\'', "''"))
+        format!(
+            "$env:CLAUDE_CONFIG_DIR = '{}'; {program} auth login",
+            folder.replace('\'', "''")
+        )
     }
 }
 
@@ -210,11 +222,21 @@ fn mentions_login(text: &str) -> bool {
 /// Reads `claude -p --output-format json`: the structured answer, or the text answer as JSON.
 pub fn parse_claude_output(stdout: &[u8], exit_code: Option<i32>, stderr_tail: &str) -> Result<Value, String> {
     let json: Value = serde_json::from_slice(stdout).map_err(|_| {
-        if mentions_login(stderr_tail) {
+        let text = String::from_utf8_lossy(stdout);
+        let detail = [stderr_tail.trim(), text.trim()]
+            .into_iter()
+            .find(|t| !t.is_empty())
+            .unwrap_or("nenhuma mensagem")
+            .chars()
+            .take(300)
+            .collect::<String>();
+        if mentions_login(&detail) {
             NOT_LOGGED_IN_CLAUDE.to_string()
+        } else if detail.contains("requires either Git for Windows") {
+            "o Claude Code precisa do PowerShell ou do Git for Windows, e não achou nenhum dos dois neste PC".to_string()
         } else {
             format!(
-                "Claude Code: saída inválida (código {}). {stderr_tail}",
+                "o Claude Code terminou com erro (código {}): {detail}",
                 exit_code.unwrap_or(-1)
             )
         }
@@ -449,11 +471,54 @@ pub fn claude_generate(
     schema: &Value,
     fast: bool,
 ) -> Result<Value, String> {
-    let args = claude_args(task, system, model, fast, Some(schema));
     let env = claude_env(&current_env(), config_dir);
     let timeout = Duration::from_secs(if fast { 60 } else { 600 });
-    let output = run(exe, &args, &env, Some(user.to_string()), timeout)?;
-    parse_claude_output(&output.stdout, output.exit_code, &output.stderr_tail)
+    let once = |model: &str| -> Result<Value, String> {
+        let args = claude_args(task, system, model, fast, Some(schema));
+        let started = Instant::now();
+        let output = run(exe, &args, &env, Some(user.to_string()), timeout)
+            .inspect_err(|e| crate::log::error(format!("Claude Code ({model}): {e}")))?;
+        let result = parse_claude_output(&output.stdout, output.exit_code, &output.stderr_tail);
+        match &result {
+            Ok(_) => crate::log::info(format!(
+                "Claude Code ({}) answered in {:.1} s.",
+                if model.is_empty() { "account default" } else { model },
+                started.elapsed().as_secs_f64()
+            )),
+            Err(e) => crate::log::error(format!(
+                "Claude Code ({model}) failed after {:.1} s, exit code {:?}: {e}; stderr: {:?}; stdout starts: {:?}",
+                started.elapsed().as_secs_f64(),
+                output.exit_code,
+                output.stderr_tail,
+                String::from_utf8_lossy(&output.stdout).chars().take(300).collect::<String>()
+            )),
+        }
+        result
+    };
+    match once(model) {
+        // A plan without this model (or a name Claude Code no longer knows): the account's default.
+        Err(e) if !model.trim().is_empty() && mentions_model(&e) => {
+            crate::log::info("Claude Code: trying again with the account's default model.");
+            once("")
+        }
+        other => other,
+    }
+}
+
+fn mentions_model(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.contains("model")
+        && [
+            "not available",
+            "not found",
+            "invalid",
+            "access",
+            "does not exist",
+            "unknown",
+            "not supported",
+        ]
+        .iter()
+        .any(|w| lower.contains(w))
 }
 
 pub fn agy_generate(exe: &Path, model: &str, system: &str, user: &str, schema: &Value, fast: bool) -> Result<Value, String> {
@@ -580,14 +645,19 @@ mod tests {
 
     #[test]
     fn login_command_for_powershell() {
-        assert_eq!(claude_login_command(""), "claude auth login");
+        assert_eq!(claude_login_command("", None), "claude auth login");
         assert_eq!(
-            claude_login_command(r"C:\Users\teste\.claude-trabalho"),
+            claude_login_command(r"C:\Users\teste\.claude-trabalho", None),
             r"$env:CLAUDE_CONFIG_DIR = 'C:\Users\teste\.claude-trabalho'; claude auth login"
         );
         assert_eq!(
-            claude_login_command("C:\\it's"),
+            claude_login_command("C:\\it's", None),
             "$env:CLAUDE_CONFIG_DIR = 'C:\\it''s'; claude auth login"
+        );
+        // The installer does not add Claude Code to the PATH: the full path is used when known.
+        assert_eq!(
+            claude_login_command("", Some(Path::new(r"C:\Users\o'k\.local\bin\claude.exe"))),
+            r"& 'C:\Users\o''k\.local\bin\claude.exe' auth login"
         );
     }
 
@@ -600,6 +670,14 @@ mod tests {
         let login = br#"{"is_error":true,"result":"Not logged in \u00b7 Please run /login"}"#;
         assert_eq!(parse_claude_output(login, Some(1), "").unwrap_err(), NOT_LOGGED_IN_CLAUDE);
         assert!(parse_claude_output(b"garbage", Some(1), "boom").unwrap_err().contains("boom"));
+        // Nothing on stderr: what came on stdout is shown.
+        assert!(parse_claude_output(b"Error: something odd", Some(1), "")
+            .unwrap_err()
+            .contains("something odd"));
+        assert!(mentions_model("Claude Code: model claude-x is not available on your plan"));
+        assert!(!mentions_model("Claude Code: rate limited"));
+        // No model: the account's default (no --model at all).
+        assert!(!claude_args("t", "s", "", false, None).contains(&"--model".to_string()));
     }
 
     #[test]
