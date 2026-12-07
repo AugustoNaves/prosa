@@ -146,8 +146,8 @@ jobs:
             $line = (Get-Content voices-out.txt -Raw).Trim()
             Write-Host "$(Split-Path $wav -Leaf): $line"
             if ($p.ExitCode -ne 0 -or $line -notmatch '^people=(\d+) seconds=([\d.]+) audio=([\d.]+)') {
-              Get-Content voices-err.txt -ErrorAction SilentlyContinue
-              Get-Content (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Tail 30
+              Get-Content voices-err.txt -ErrorAction SilentlyContinue | Out-Host
+              Get-Content (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Tail 30 | Out-Host
               throw "voice separation failed on $wav"
             }
             return [pscustomobject]@{ People = [int]$Matches[1]; Seconds = [double]$Matches[2]; Audio = [double]$Matches[3] }
@@ -206,8 +206,8 @@ jobs:
               -RedirectStandardOutput run-out.txt -RedirectStandardError run-err.txt
             $line = (Get-Content run-out.txt -Raw -Encoding utf8).Trim()
             if ($p.ExitCode -ne 0) {
-              Get-Content run-err.txt -ErrorAction SilentlyContinue
-              Get-Content (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Tail 30
+              Get-Content run-err.txt -ErrorAction SilentlyContinue | Out-Host
+              Get-Content (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Tail 30 | Out-Host
               throw "prosa $arguments failed: $line"
             }
             return $line

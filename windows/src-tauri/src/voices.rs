@@ -22,16 +22,18 @@ pub struct VoiceModel {
     pub bytes: u64,
 }
 
+/// Each address names a fixed revision on Hugging Face, so the file behind it never changes (the
+/// sherpa-onnx release assets are replaced from time to time, which a SHA-256 check then refuses).
 pub const MODELS: [VoiceModel; 2] = [
     VoiceModel {
         file: "pyannote-segmentation-3.0.onnx",
-        url: "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.onnx",
+        url: "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx",
         sha256: "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
         bytes: 5_992_913,
     },
     VoiceModel {
         file: "wespeaker-voxceleb-resnet34-LM.onnx",
-        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+        url: "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/a8055d6daef723a6a4ecf4de233708575bf4994f/wespeaker_en_voxceleb_resnet34_LM.onnx",
         sha256: "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012",
         bytes: 26_530_550,
     },
