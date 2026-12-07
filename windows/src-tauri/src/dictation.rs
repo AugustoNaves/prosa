@@ -9,7 +9,8 @@
 //! - A small window at the bottom of the screen shows it is listening; it never takes the focus.
 //!
 //! The text is not typed while you speak (the Mac's "Type as You Speak"): whisper on the CPU
-//! transcribes in 30-second windows, so live typing would lag seconds behind (see the CI timings).
+//! transcribes in 30-second windows, and on a 4-core CI runner one window took about 8 s to encode
+//! (text ready 9.5 s after a 10 s dictation, 33 s after 60 s), so live text would lag far behind.
 
 use crate::wav::TrackWriter;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
