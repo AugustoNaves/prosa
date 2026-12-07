@@ -209,6 +209,25 @@ pub const AGY_MISSING: &str = "o Antigravity CLI não está instalado neste PC. 
 
 pub const INSECURE: &str = "the address must start with https:// (http:// only for services on this PC, like Ollama), so the key and the text travel encrypted";
 
+/// One structured request to whoever answers: the parsed JSON object of the answer.
+fn ask_json(engine: &Engine, system: &str, user: &str, task: &str, schema: &Value, fast: bool) -> Result<Value, String> {
+    let conn = match engine {
+        Engine::Http(conn) => conn,
+        Engine::ClaudeCode { exe, config_dir, model } => {
+            return crate::cli_ai::claude_generate(exe, config_dir, model, system, user, task, schema, fast);
+        }
+        Engine::Antigravity { exe, model } => {
+            return crate::cli_ai::agy_generate(exe, model, system, user, schema, fast);
+        }
+    };
+    let text = if conn.provider.id == "claude-api" {
+        claude(conn, system, user, schema)?
+    } else {
+        compatible(conn, system, &format!("{task}\n\n{user}"), schema)?
+    };
+    minutes::parse_json_object(&text).ok_or_else(|| "the answer was not valid JSON".into())
+}
+
 pub fn generate(
     engine: &Engine,
     transcript: &str,
@@ -218,25 +237,27 @@ pub fn generate(
 ) -> Result<Minutes, String> {
     let system = minutes::system_prompt(strings, glossary);
     let user = minutes::user_text(context, transcript);
-    let schema = minutes::schema();
-    let conn = match engine {
-        Engine::Http(conn) => conn,
-        Engine::ClaudeCode { exe, config_dir, model } => {
-            let value = crate::cli_ai::claude_generate(exe, config_dir, model, &system, &user, minutes::TASK, &schema)?;
-            return minutes::decode(value).ok_or_else(|| "the minutes JSON was not in the expected format".into());
-        }
-        Engine::Antigravity { exe, model } => {
-            let value = crate::cli_ai::agy_generate(exe, model, &system, &user, &schema)?;
-            return minutes::decode(value).ok_or_else(|| "the minutes JSON was not in the expected format".into());
-        }
-    };
-    let text = if conn.provider.id == "claude-api" {
-        claude(conn, &system, &user, &schema)?
-    } else {
-        compatible(conn, &system, &format!("{}\n\n{user}", minutes::TASK), &schema)?
-    };
-    let value = minutes::parse_json_object(&text).ok_or("the answer was not valid JSON")?;
+    let value = ask_json(engine, &system, &user, minutes::TASK, &minutes::schema(), false)?;
     minutes::decode(value).ok_or_else(|| "the minutes JSON was not in the expected format".into())
+}
+
+/// The dictation clean-up (MinutesGenerator.cleanUpDictation on the Mac): the corrected text.
+pub fn clean_up_dictation(engine: &Engine, text: &str, language_name: &str, glossary: &[String]) -> Result<String, String> {
+    use prosa_core::dictation as d;
+    let system = d::clean_up_system_prompt(language_name, glossary);
+    let value = ask_json(
+        engine,
+        &system,
+        &d::clean_up_user_text(text),
+        d::CLEAN_UP_TASK,
+        &d::clean_up_schema(),
+        true,
+    )?;
+    let answer = value
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or("the clean-up returned no text")?;
+    d::checked_clean_up(text, answer)
 }
 
 fn error_message(body: &str) -> Option<String> {

@@ -107,6 +107,10 @@ async function load() {
   $('onboarding').hidden = s.onboarding_done;
   $('language').value = s.language;
   $('keepAudio').checked = s.keep_audio;
+  $('separateVoices').checked = s.separate_voices !== false;
+  $('dictationEnabled').checked = s.dictation_enabled !== false;
+  $('dictationShortcut').value = s.dictation_shortcut || 'Ctrl+Alt+Space';
+  $('dictationCleanUp').checked = !!s.dictation_clean_up;
   $('provider').innerHTML = state.providers.map((p) => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('');
   $('provider').value = s.provider;
   showModel();
@@ -157,6 +161,10 @@ $('save').addEventListener('click', async () => {
   const s = { ...state.settings };
   s.language = $('language').value;
   s.keep_audio = $('keepAudio').checked;
+  s.separate_voices = $('separateVoices').checked;
+  s.dictation_enabled = $('dictationEnabled').checked;
+  s.dictation_shortcut = $('dictationShortcut').value.trim() || 'Ctrl+Alt+Space';
+  s.dictation_clean_up = $('dictationCleanUp').checked;
   s.provider = p.id;
   if (p.id === 'custom') s.custom_base_url = $('baseUrl').value.trim();
   if (p.id === 'claude-code') s.claude_config_dir = $('claudeDir').value.trim();

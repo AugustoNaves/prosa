@@ -61,6 +61,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_settings(app)))
         .plugin(tauri_plugin_notification::init())
+        .manage(crate::dictation::Dictation::default())
         .manage(State {
             inner: Mutex::new(Inner::default()),
             settings: Mutex::new(settings),
@@ -81,6 +82,11 @@ pub fn run() {
             build_tray(&handle)?;
             start_worker(handle.clone(), queue_rx);
             start_clock(handle.clone());
+            crate::dictation::create_hud(&handle);
+            let dictation_settings = current_settings(&handle);
+            if let Err(e) = crate::dictation::apply_settings(&handle, &dictation_settings) {
+                notify(&handle, "Ditado", &e);
+            }
             refresh_pending(&handle);
             let first_run = !handle
                 .state::<State>()
@@ -181,6 +187,19 @@ fn idle_status(app: &AppHandle) {
 
 fn notify(app: &AppHandle, title: &str, body: &str) {
     let _ = app.notification().builder().title(title).body(body).show();
+}
+
+pub(crate) fn notify_from(app: &AppHandle, title: &str, body: &str) {
+    notify(app, title, body);
+}
+
+/// The settings as last saved.
+pub(crate) fn current_settings(app: &AppHandle) -> Settings {
+    app.state::<State>()
+        .settings
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| Settings::load())
 }
 
 // MARK: - Recording
@@ -492,8 +511,12 @@ fn get_state(state: tauri::State<'_, State>) -> Value {
 }
 
 #[tauri::command]
-fn save_settings(state: tauri::State<'_, State>, settings: Settings) -> Result<(), String> {
+fn save_settings(app: AppHandle, state: tauri::State<'_, State>, settings: Settings) -> Result<(), String> {
     let mut settings = settings;
+    match prosa_core::dictation::Shortcut::parse(&settings.dictation_shortcut) {
+        Ok(s) => settings.dictation_shortcut = s.to_string(),
+        Err(e) => return Err(format!("atalho do ditado: {e}")),
+    }
     if !crate::settings::LANGUAGES.contains(&settings.language.as_str()) {
         return Err("unknown language".into());
     }
@@ -502,11 +525,25 @@ fn save_settings(state: tauri::State<'_, State>, settings: Settings) -> Result<(
     }
     settings.save()?;
     crate::log::info(format!(
-        "Settings saved: language {}, AI {}, keep audio {}.",
-        settings.language, settings.provider, settings.keep_audio
+        "Settings saved: language {}, AI {}, keep audio {}, separate voices {}, dictation {} ({}, clean-up {}).",
+        settings.language,
+        settings.provider,
+        settings.keep_audio,
+        settings.separate_voices,
+        settings.dictation_enabled,
+        settings.dictation_shortcut,
+        settings.dictation_clean_up
     ));
+    let changed = state
+        .settings
+        .lock()
+        .map(|s| s.dictation_enabled != settings.dictation_enabled || s.dictation_shortcut != settings.dictation_shortcut)
+        .unwrap_or(true);
     if let Ok(mut s) = state.settings.lock() {
-        *s = settings;
+        *s = settings.clone();
+    }
+    if changed {
+        crate::dictation::apply_settings(&app, &settings).map_err(|e| format!("as configurações foram salvas, mas {e}"))?;
     }
     Ok(())
 }

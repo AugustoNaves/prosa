@@ -22,6 +22,10 @@ concurrency:
 env:
   WHISPER_TAG: v1.9.6
   WHISPER_COMMIT: 96ec4d9823e9d0211944172da35f9f29134af990
+  # sherpa-onnx's own Windows build (voice separation): the exe and its two DLLs go in the installer.
+  SHERPA_VERSION: v2.0.3
+  SHERPA_ARCHIVE: sherpa-onnx-v2.0.3-win-x64-shared-MT-Release-no-tts
+  SHERPA_SHA256: e1536db1fcd1dde829f3cf26dfdbf60909aee6984983f6cd16b03b1352ac43fc
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -79,6 +83,22 @@ jobs:
           if ($help -notmatch '-mc N') { Write-Host $help; throw "whisper-cli did not start" }
           Copy-Item C:\b\whisper-bin\whisper-cli.exe windows\src-tauri\binaries\whisper-cli-x86_64-pc-windows-msvc.exe
 
+      - name: Get sherpa-onnx ${{ env.SHERPA_VERSION }} (voice separation)
+        run: |
+          $url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/$env:SHERPA_VERSION/$env:SHERPA_ARCHIVE.tar.bz2"
+          New-Item -ItemType Directory -Force C:\b\sherpa | Out-Null
+          Invoke-WebRequest $url -OutFile C:\b\sherpa\s.tar.bz2
+          $hash = (Get-FileHash C:\b\sherpa\s.tar.bz2 -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:SHERPA_SHA256) { throw "sherpa-onnx archive is $hash, expected $env:SHERPA_SHA256" }
+          tar -xjf C:\b\sherpa\s.tar.bz2 -C C:\b\sherpa
+          if ($LASTEXITCODE) { throw "could not extract sherpa-onnx" }
+          $to = 'windows\src-tauri\binaries\sherpa'
+          New-Item -ItemType Directory -Force $to | Out-Null
+          foreach ($f in 'sherpa-onnx-offline-speaker-diarization.exe', 'onnxruntime.dll', 'onnxruntime_providers_shared.dll') {
+            Copy-Item "C:\b\sherpa\$env:SHERPA_ARCHIVE\bin\$f" $to
+          }
+          Get-ChildItem $to | ForEach-Object { "{0,12:N0}  {1}" -f $_.Length, $_.Name }
+
       - name: Tests (rules shared with the Mac, audio files, AI addresses)
         working-directory: windows
         run: cargo test --workspace --locked
@@ -100,12 +120,126 @@ jobs:
           Copy-Item windows\target\release\prosa.exe portable\Prosa.exe
           Copy-Item C:\b\whisper-bin\whisper-cli.exe portable\
           Copy-Item windows\THIRD-PARTY.md portable\
+          Copy-Item -Recurse windows\src-tauri\binaries\sherpa portable\sherpa
           Compress-Archive -Path portable\* -DestinationPath "dist\Prosa-$version-x64-portable.zip"
           7z x -y -oextracted "dist\Prosa-$version-x64-setup.exe" | Out-Null
           Push-Location dist
           Get-ChildItem -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
           Pop-Location
+
+      # Voice separation as the app runs it (Prosa --voices downloads the models the first time,
+      # checked by SHA-256). A synthetic meeting with two voices must come out as 2 people; the
+      # 10- and 50-minute files measure the time it adds to processing a meeting.
+      - name: Voice separation (2 synthetic voices; time for 10 and 50 minutes)
+        timeout-minutes: 30
+        run: |
+          Copy-Item -Recurse -Force windows\src-tauri\binaries\sherpa windows\target\release\sherpa
+          $test = Join-Path $env:LOCALAPPDATA 'Prosa\test'
+          New-Item -ItemType Directory -Force $test | Out-Null
+          ./windows/scripts/make-two-voices.ps1 -Out "$test\dialog.wav"
+          ./windows/scripts/make-two-voices.ps1 -Out "$test\ten.wav" -Minutes 10
+          ./windows/scripts/make-two-voices.ps1 -Out "$test\fifty.wav" -Minutes 50
+          function Voices($wav) {
+            $p = Start-Process windows\target\release\prosa.exe -ArgumentList '--voices', "`"$wav`"" -Wait -PassThru -NoNewWindow `
+              -RedirectStandardOutput voices-out.txt -RedirectStandardError voices-err.txt
+            $line = (Get-Content voices-out.txt -Raw).Trim()
+            Write-Host "$(Split-Path $wav -Leaf): $line"
+            if ($p.ExitCode -ne 0 -or $line -notmatch '^people=(\d+) seconds=([\d.]+) audio=([\d.]+)') {
+              Get-Content voices-err.txt -ErrorAction SilentlyContinue | Out-Host
+              Get-Content (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Tail 30 | Out-Host
+              throw "voice separation failed on $wav"
+            }
+            return [pscustomobject]@{ People = [int]$Matches[1]; Seconds = [double]$Matches[2]; Audio = [double]$Matches[3] }
+          }
+          $dialog = Voices "$test\dialog.wav"
+          if ($dialog.People -ne 2) { throw "the two-voice dialog came out as $($dialog.People) people" }
+          $ten = Voices "$test\ten.wav"
+          $fifty = Voices "$test\fifty.wav"
+          $summary = @(
+            "| Audio | People | Time added | Time / audio |", "|---|---|---|---|",
+            ("| dialog, {0:N0} s | {1} | {2:N1} s | {3:N3} |" -f $dialog.Audio, $dialog.People, $dialog.Seconds, ($dialog.Seconds / $dialog.Audio)),
+            ("| 10 min | {0} | {1:N1} s | {2:N3} |" -f $ten.People, $ten.Seconds, ($ten.Seconds / $ten.Audio)),
+            ("| 50 min | {0} | {1:N1} s | {2:N3} |" -f $fifty.People, $fifty.Seconds, ($fifty.Seconds / $fifty.Audio))
+          )
+          $summary | Write-Host
+          "## Voice separation on this runner ($env:NUMBER_OF_PROCESSORS logical processors)`n" + ($summary -join "`n") >> $env:GITHUB_STEP_SUMMARY
+          if ($ten.People -ne 2 -or $fifty.People -ne 2) { Write-Host "::warning::the repeated dialog came out as $($ten.People) / $($fifty.People) people" }
+          Select-String -Path (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Pattern 'Voices|Measurement' | ForEach-Object { $_.Line }
+
+      # The speech model the app downloads on first use (same address and SHA-256 as engine.rs),
+      # kept in the cache so the dictation timings below do not download it on every run.
+      - name: Cache the speech model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\b\model
+          key: ggml-small-q5_1-ae85e4a935d7a567
+
+      - name: Get the speech model
+        run: |
+          $file = 'C:\b\model\ggml-small-q5_1.bin'
+          if (-not (Test-Path $file)) {
+            New-Item -ItemType Directory -Force C:\b\model | Out-Null
+            Invoke-WebRequest https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin -OutFile $file
+          }
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne 'ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb') { Remove-Item $file; throw "model SHA-256 $hash" }
+          $models = Join-Path $env:LOCALAPPDATA 'Prosa\models'
+          New-Item -ItemType Directory -Force $models | Out-Null
+          Copy-Item $file $models
+
+      # Dictation as the app runs it, timed from "stop" to "text ready", for 10 s and 60 s of
+      # speech (CPU only, whisper in 30-second windows); then the paste: a window with a text box
+      # must receive the text, and the clipboard must hold what it held before.
+      - name: Dictation (time to text for 10 s and 60 s; paste into a window)
+        timeout-minutes: 15
+        env:
+          PROSA_LANGUAGE: en
+        run: |
+          Copy-Item C:\b\whisper-bin\whisper-cli.exe windows\target\release\ -Force
+          $test = Join-Path $env:LOCALAPPDATA 'Prosa\test'
+          New-Item -ItemType Directory -Force $test | Out-Null
+          ./windows/scripts/make-two-voices.ps1 -Out "$test\ten-seconds.wav" -OneVoice -Seconds 10
+          ./windows/scripts/make-two-voices.ps1 -Out "$test\sixty-seconds.wav" -OneVoice -Seconds 60
+          function Run($arguments) {
+            $p = Start-Process windows\target\release\prosa.exe -ArgumentList $arguments -Wait -PassThru -NoNewWindow `
+              -RedirectStandardOutput run-out.txt -RedirectStandardError run-err.txt
+            $line = (Get-Content run-out.txt -Raw -Encoding utf8).Trim()
+            if ($p.ExitCode -ne 0) {
+              Get-Content run-err.txt -ErrorAction SilentlyContinue | Out-Host
+              Get-Content (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Tail 30 | Out-Host
+              throw "prosa $arguments failed: $line"
+            }
+            return $line
+          }
+          $rows = @()
+          foreach ($name in 'ten-seconds', 'sixty-seconds') {
+            $line = Run @('--dictate', "`"$test\$name.wav`"")
+            Write-Host "${name}: $line"
+            if ($line -notmatch '^audio=([\d.]+) ready=([\d.]+) words=(\d+)') { throw "unexpected: $line" }
+            if ([int]$Matches[3] -lt 10) { throw "only $($Matches[3]) words recognized in $name" }
+            $rows += ("| {0} s | {1} s | {2} |" -f $Matches[1], $Matches[2], $Matches[3])
+          }
+          $summary = @("| Dictation | Stop to text | Words |", "|---|---|---|") + $rows
+          $summary | Write-Host
+          "## Dictation on this runner ($env:NUMBER_OF_PROCESSORS logical processors, CPU)`n" + ($summary -join "`n") >> $env:GITHUB_STEP_SUMMARY
+
+          # The paste: clipboard + Ctrl+V into the window in front, then the clipboard given back.
+          Set-Clipboard -Value 'what was copied before'
+          $target = Start-Process powershell -ArgumentList '-NoProfile', '-STA', '-File', 'windows\scripts\paste-target.ps1', '-Out', "$test\pasted.txt", '-Seconds', '12' -PassThru
+          Start-Sleep -Seconds 5
+          $text = 'Dictated text: ação, coração, naïve — 42.'
+          $line = Run @('--paste', "`"$text`"")
+          Write-Host "paste: $line"
+          $target.WaitForExit(30000) | Out-Null
+          $pasted = [IO.File]::ReadAllText("$test\pasted.txt")
+          Write-Host "The window received: $pasted"
+          if ($pasted -ne $text) { throw "the window received '$pasted', expected '$text'" }
+          $clipboard = Get-Clipboard -Raw
+          if ($clipboard -ne 'what was copied before') { throw "the clipboard holds '$clipboard' instead of what was copied before" }
+          Write-Host "Pasted, and the clipboard was given back."
+          "`nPaste test: the text reached a window and the clipboard was given back." >> $env:GITHUB_STEP_SUMMARY
+          Select-String -Path (Join-Path $env:LOCALAPPDATA 'Prosa\logs\prosa.log') -Pattern 'Dictation|Measurement: dictation|whisper:' | ForEach-Object { $_.Line }
 
       # The check must refuse a planted path (in each form) and accept a clean file.
       - name: The local-folder check works

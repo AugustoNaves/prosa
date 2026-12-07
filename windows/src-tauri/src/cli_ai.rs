@@ -438,6 +438,7 @@ pub fn claude_account(config_dir: &str) -> Option<Result<Account, String>> {
     Some(run(&exe, &args, &env, None, Duration::from_secs(30)).map(|o| parse_auth_status(&o.stdout, o.exit_code == Some(0))))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn claude_generate(
     exe: &Path,
     config_dir: &str,
@@ -446,16 +447,19 @@ pub fn claude_generate(
     user: &str,
     task: &str,
     schema: &Value,
+    fast: bool,
 ) -> Result<Value, String> {
-    let args = claude_args(task, system, model, false, Some(schema));
+    let args = claude_args(task, system, model, fast, Some(schema));
     let env = claude_env(&current_env(), config_dir);
-    let output = run(exe, &args, &env, Some(user.to_string()), Duration::from_secs(600))?;
+    let timeout = Duration::from_secs(if fast { 60 } else { 600 });
+    let output = run(exe, &args, &env, Some(user.to_string()), timeout)?;
     parse_claude_output(&output.stdout, output.exit_code, &output.stderr_tail)
 }
 
-pub fn agy_generate(exe: &Path, model: &str, system: &str, user: &str, schema: &Value) -> Result<Value, String> {
-    let args = agy_args(system, user, model, 600, Some(schema))?;
-    let output = run(exe, &args, &EnvPlan::default(), None, Duration::from_secs(630))?;
+pub fn agy_generate(exe: &Path, model: &str, system: &str, user: &str, schema: &Value, fast: bool) -> Result<Value, String> {
+    let limit = if fast { 60 } else { 600 };
+    let args = agy_args(system, user, model, limit, Some(schema))?;
+    let output = run(exe, &args, &EnvPlan::default(), None, Duration::from_secs(limit + 30))?;
     parse_agy_output(&output.stdout, output.exit_code, &output.stderr_tail)
 }
 

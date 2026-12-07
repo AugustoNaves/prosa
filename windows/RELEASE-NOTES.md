@@ -1,17 +1,18 @@
-**Versão de teste, para poucos convidados.** Sem assinatura digital: o Windows vai mostrar um aviso na instalação. Como instalar e o que mandar de volta: [LEIA-ME](https://github.com/AugustoNaves/prosa/blob/windows-v0.1.1/windows/LEIA-ME.md).
+**Versão de teste, para poucos convidados.** Sem assinatura digital: o Windows vai mostrar um aviso na instalação. Como instalar, testar e o que mandar de volta: [LEIA-ME](https://github.com/AugustoNaves/prosa/blob/windows-v0.2.0/windows/LEIA-ME.md).
 
 O que esta versão faz:
 - Grava o microfone e o som do computador em duas faixas, a partir do ícone na bandeja.
 - Ao parar, transcreve **no próprio PC** (whisper.cpp, modelo small de cerca de 190 MB, baixado na primeira vez e conferido pelo SHA-256).
+- **Novo na 0.2: separa as pessoas da reunião pela voz**, no próprio PC: as falas do som do computador saem como **[Pessoa 1]**, **[Pessoa 2]**… (com uma voz só, ou se a separação falhar, **[Reunião]**). Usa sherpa-onnx com os modelos pyannote segmentation 3.0 e WeSpeaker ResNet34 (cerca de 33 MB, baixados na primeira reunião e conferidos pelo SHA-256). No CI (4 núcleos), ela acrescentou de 1 a 2 minutos a uma reunião de 10 minutos e de 4 a 10 minutos a uma de 50 (varia com a máquina).
+- **Novo na 0.2: ditado em qualquer aplicativo.** Toque em **Ctrl+Alt+Espaço** para começar e de novo para parar, ou segure enquanto fala. O texto é transcrito no PC, corrigido pelo glossário e colado onde está o cursor; a área de transferência volta a ser o que era. No CI, o texto ficou pronto cerca de 10 s depois de parar um ditado de 10 s, e 33 s depois de um de 1 minuto. Opcional: a IA escolhida corrige o texto antes de colar.
 - Gera a ata `.md` em `Documentos\Meeting Minutes`, no mesmo formato do Prosa para Mac.
-- **Novo na 0.1.1:** resumo por IA **com a sua conta, sem chave de API**, pelo Claude Code instalado e conectado no PC (sua assinatura do Claude). A janela de configurações mostra a conta em uso e o comando para entrar. Também pelo Gemini no Antigravity CLI (sua conta Google), para reuniões de até cerca de 25 minutos.
-- Resumo com a sua própria chave de API (Claude, OpenAI, Gemini, Ollama ou outro serviço compatível) continua disponível. "Sem IA" é o padrão. Só o texto sai do PC, nunca o áudio.
+- Resumo por IA com a sua conta (Claude Code ou Gemini no Antigravity), sem chave de API, ou com a sua própria chave (Claude, OpenAI, Gemini, Ollama ou outro serviço compatível). "Sem IA" é o padrão. Só o texto sai do PC, nunca o áudio.
 
-Ainda não faz: separar as vozes das pessoas, ditado, atualização automática.
+Ainda não faz: digitar o ditado enquanto você fala (o texto aparece no fim), separar as vozes de quem está na mesma sala pelo microfone, atualização automática.
 
 Arquivos:
-- `Prosa-0.1.1-x64-setup.exe`: instalador, por usuário, sem senha de administrador.
-- `Prosa-0.1.1-x64-portable.zip`: a mesma coisa sem instalar (descompacte e abra `Prosa.exe`).
+- `Prosa-0.2.0-x64-setup.exe`: instalador, por usuário, sem senha de administrador.
+- `Prosa-0.2.0-x64-portable.zip`: a mesma coisa sem instalar (descompacte e abra `Prosa.exe`).
 - `SHA256SUMS.txt`: para conferir os arquivos.
 
 Requisitos: Windows 11 (ou Windows 10 com WebView2), processador x64 com AVX2 (quase todos de 2015 para cá), 1 GB de memória livre durante a transcrição.
