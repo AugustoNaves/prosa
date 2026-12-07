@@ -86,7 +86,13 @@ pub struct Transcribed {
 
 /// Transcribes one 16 kHz WAV. `relative_wav` is relative to %LOCALAPPDATA%\Prosa: whisper-cli
 /// reads its arguments as ANSI text, so absolute paths with accents (C:\Users\João) would break.
-pub fn transcribe(relative_wav: &str, language: &str, audio_seconds: f64, progress: impl Fn(u32)) -> Result<Transcribed, String> {
+pub fn transcribe(
+    relative_wav: &str,
+    language: &str,
+    audio_seconds: f64,
+    threads: usize,
+    progress: impl Fn(u32),
+) -> Result<Transcribed, String> {
     let cli = crate::paths::helper("whisper-cli");
     if !cli.exists() {
         return Err(format!("whisper-cli was not found next to Prosa ({})", cli.display()));
@@ -95,7 +101,6 @@ pub fn transcribe(relative_wav: &str, language: &str, audio_seconds: f64, progre
     let out_base = relative_wav.trim_end_matches(".wav").to_string();
     let json_path = data.join(format!("{out_base}.json"));
     let _ = std::fs::remove_file(&json_path);
-    let threads = crate::machine::whisper_threads();
     let model = format!("models/{}", MODEL.file);
     let args: Vec<String> = [
         "-m",

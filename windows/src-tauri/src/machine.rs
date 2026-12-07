@@ -53,6 +53,11 @@ pub fn whisper_threads() -> usize {
     (logical_processors() / 2).clamp(2, 8)
 }
 
+/// Threads for a dictation: the person is waiting for the text, so all logical processors, 2 to 8.
+pub fn dictation_threads() -> usize {
+    logical_processors().clamp(2, 8)
+}
+
 /// Keeps the PC from falling asleep while the minutes are being written.
 pub struct KeepAwake;
 

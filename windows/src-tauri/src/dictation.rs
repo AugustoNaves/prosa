@@ -480,7 +480,7 @@ pub fn transcribe(path: &std::path::Path, seconds: f64, language: &str) -> Resul
         return Ok(String::new());
     }
     let relative = crate::engine::relative_to_data(path).ok_or("the dictation is outside the data folder")?;
-    let result = crate::engine::transcribe(&relative, language, seconds, |_| {})?;
+    let result = crate::engine::transcribe(&relative, language, seconds, crate::machine::dictation_threads(), |_| {})?;
     let words: Vec<&str> = result.phrase.words.iter().map(|w| w.text.as_str()).collect();
     let raw = rules::one_line(&words);
     let glossary = std::fs::read_to_string(crate::paths::glossary_file())
