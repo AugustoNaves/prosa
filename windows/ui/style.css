@@ -28,3 +28,4 @@ progress { width: 100%; margin-top: 10px; }
 footer { border-top: 1px solid var(--line); padding-top: 16px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 footer .spacer { flex: 1; }
 a { color: inherit; }
+.row input { flex: 1; min-width: 200px; margin-top: 0; }

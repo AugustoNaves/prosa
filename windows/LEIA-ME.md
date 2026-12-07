@@ -16,8 +16,17 @@ Se o instalador não abrir, use `Prosa-0.1.0-x64-portable.zip`: descompacte numa
 
 1. Abre a janela de configurações. Clique em **Baixar o modelo** (cerca de 190 MB, uma vez só).
 2. Idioma das reuniões: Português.
-3. Resumo por IA: pode deixar **Sem IA**. Se quiser testar o resumo e tiver uma chave (Claude, OpenAI ou Gemini), escolha o serviço, cole a chave, clique em **Testar a conexão** e escolha o modelo. Só o texto vai para o serviço.
+3. Resumo por IA: pode deixar **Sem IA**. Se quiser testar o resumo, há dois jeitos. Nos dois, só o texto vai para o serviço, nunca o áudio:
+   - **Com a sua conta, sem chave** (na próxima versão de teste): veja "Resumo com a sua conta" abaixo.
+   - **Com uma chave de API** (Claude, OpenAI ou Gemini): escolha o serviço, cole a chave, clique em **Testar a conexão** e escolha o modelo. O uso é cobrado à parte.
 4. Clique em **Salvar**.
+
+### Resumo com a sua conta, sem chave de API
+
+O Prosa usa o programa da IA já instalado e conectado no seu PC, com a sua assinatura:
+
+- **Claude Code (sua conta Claude)**. Instale pelo PowerShell com `irm https://claude.ai/install.ps1 | iex`. Na janela do Prosa, escolha essa opção e clique em **Verificar a conta**. Se não estiver conectado, o Prosa mostra o comando para entrar (`claude auth login`): clique em **Copiar**, cole no PowerShell e siga o navegador. Ele mostra qual conta está em uso. Se você tem mais de uma conta, cada uma fica numa pasta própria do Claude Code: informe a pasta em **Pasta da conta** (em branco, a conta padrão). Se houver uma chave de API no ambiente do Windows, o Prosa a ignora, para não cobrar à parte.
+- **Gemini pelo Antigravity (sua conta Google)**. Instale pelo PowerShell com `irm https://antigravity.google/cli/install.ps1 | iex`, rode `agy` uma vez e entre com a sua conta Google. No Windows ele só aceita reuniões de até cerca de 25 minutos; para as mais longas, use o Claude Code.
 
 O Prosa fica no **ícone da bandeja**, perto do relógio. Se não aparecer, ele está escondido na setinha **^**: arraste-o para fora, para ficar sempre à vista.
 

@@ -16,6 +16,10 @@ pub struct Settings {
     pub ollama_model: String,
     pub custom_model: String,
     pub custom_base_url: String,
+    /// The Claude Code folder of the account to use (empty: %USERPROFILE%\.claude, the default).
+    pub claude_config_dir: String,
+    /// Model for Gemini through the Antigravity CLI (empty: its default).
+    pub gemini_cli_model: String,
     /// Keep the two tracks as WAV next to the minutes (off by default).
     pub keep_audio: bool,
     pub onboarding_done: bool,
@@ -32,6 +36,8 @@ impl Default for Settings {
             ollama_model: String::new(),
             custom_model: String::new(),
             custom_base_url: String::new(),
+            claude_config_dir: String::new(),
+            gemini_cli_model: String::new(),
             keep_audio: false,
             onboarding_done: false,
         }
@@ -88,7 +94,8 @@ impl Settings {
 
     pub fn model_for(&self, provider: &str) -> String {
         match provider {
-            "claude-api" => self.claude_model.clone(),
+            "claude-api" | "claude-code" => self.claude_model.clone(),
+            "gemini-cli" => self.gemini_cli_model.clone(),
             "openai" => self.openai_model.clone(),
             "gemini-key" => self.gemini_model.clone(),
             "ollama" => self.ollama_model.clone(),
