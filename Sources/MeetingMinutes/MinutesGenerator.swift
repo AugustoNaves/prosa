@@ -5,6 +5,37 @@ struct Minutes: Codable {
     struct ActionItem: Codable {
         var description: String
         var owner: String
+        /// The deadline as a calendar date (yyyy-MM-dd), worked out from the meeting date; "" if none.
+        var due: String = ""
+        /// When it was agreed, as a transcript timestamp (hh:mm:ss); "" if unclear.
+        var at: String = ""
+
+        init(description: String, owner: String, due: String = "", at: String = "") {
+            self.description = description; self.owner = owner; self.due = due; self.at = at
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            description = try c.decode(String.self, forKey: .description)
+            owner = (try? c.decode(String.self, forKey: .owner)) ?? ""
+            due = (try? c.decodeIfPresent(String.self, forKey: .due)) ?? ""
+            at = (try? c.decodeIfPresent(String.self, forKey: .at)) ?? ""
+        }
+    }
+
+    /// One decision, with the moment it was made.
+    struct Decision: Codable {
+        var text: String
+        var at: String = ""
+    }
+
+    /// One item of the agenda the person gave before the meeting, and what happened to it.
+    struct AgendaItem: Codable {
+        var item: String
+        /// decided, discussed, postponed or not_discussed.
+        var status: String
+        var note: String = ""
+        var at: String = ""
     }
 
     /// Who a transcript label is, as the AI worked out from the conversation ("" when unclear).
@@ -14,32 +45,44 @@ struct Minutes: Codable {
     }
 
     var summary: String
-    var topics: [String]
-    var decisions: [String]
+    var topics: [Decision]
+    var decisions: [Decision]
     var actionItems: [ActionItem]
     var speakers: [SpeakerName] = []
+    var agenda: [AgendaItem] = []
 
     enum CodingKeys: String, CodingKey {
-        case summary, topics, decisions, speakers
+        case summary, topics, decisions, speakers, agenda
         case actionItems = "action_items"
     }
 
-    init(summary: String, topics: [String], decisions: [String], actionItems: [ActionItem], speakers: [SpeakerName] = []) {
+    init(summary: String, topics: [Decision], decisions: [Decision], actionItems: [ActionItem], speakers: [SpeakerName] = [], agenda: [AgendaItem] = []) {
         self.summary = summary
         self.topics = topics
         self.decisions = decisions
         self.actionItems = actionItems
         self.speakers = speakers
+        self.agenda = agenda
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         summary = try c.decode(String.self, forKey: .summary)
-        topics = try c.decode([String].self, forKey: .topics)
-        decisions = try c.decode([String].self, forKey: .decisions)
+        if let objects = try? c.decode([Decision].self, forKey: .topics) {
+            topics = objects
+        } else {
+            topics = try c.decode([String].self, forKey: .topics).map { Decision(text: $0) }
+        }
+        // Decisions are objects now; older answers (and some engines) give plain strings.
+        if let objects = try? c.decode([Decision].self, forKey: .decisions) {
+            decisions = objects
+        } else {
+            decisions = try c.decode([String].self, forKey: .decisions).map { Decision(text: $0) }
+        }
         actionItems = try c.decode([ActionItem].self, forKey: .actionItems)
-        // Older answers (and engines that drop unknown fields) have no speakers.
+        // Older answers (and engines that drop unknown fields) have no speakers or agenda.
         speakers = (try? c.decodeIfPresent([SpeakerName].self, forKey: .speakers)) ?? []
+        agenda = (try? c.decodeIfPresent([AgendaItem].self, forKey: .agenda)) ?? []
     }
 }
 
@@ -231,10 +274,15 @@ enum MinutesGenerator {
 
         What to produce:
         - summary: 2 to 5 sentences with the purpose of the meeting and the conclusion it reached.
-        - topics: the main subjects discussed, one per item, as short sentences.
-        - decisions: only what was actually decided or agreed. Empty list if nothing was decided.
-        - action_items: the actions agreed for after the meeting. In description, include the deadline when one was mentioned. In owner, use the person's name; for the person who recorded, their name if you worked it out, otherwise "\(strings.you)"; "\(strings.toBeDefined)" when nobody was assigned. Empty list if there were no action items.
+        - topics: the main subjects discussed, one per item, as short sentences, each with text and at (where it was mainly discussed).
+        - decisions: only what was actually decided or agreed, each with text and at. Empty list if nothing was decided.
+        - action_items: the actions agreed for after the meeting. In description, the action itself (the deadline goes in due). In owner, use the person's name; for the person who recorded, their name if you worked it out, otherwise "\(strings.you)"; "\(strings.toBeDefined)" when nobody was assigned. Empty list if there were no action items.
+        - at (in decisions, action_items and agenda): the timestamp, exactly as written at the start of a transcript line (hh:mm:ss), of the line where it was said or agreed. Use the line where the agreement happens, not where the subject first came up. "" when you cannot point to one line.
+        - due (in action_items): the deadline as a calendar date, yyyy-MM-dd, worked out from the meeting date given before the transcript ("até sexta" in a meeting on a Monday is that week's Friday; "amanhã" is the next day; "semana que vem" without a day is "" unless a day is said). "" when no deadline was mentioned. Never guess a date that was not said.
+        - agenda: only when an agenda is given before the transcript; one item per agenda item, in its order, with item (as written), status (decided: a decision was reached on it; discussed: talked about without a decision; postponed: explicitly left for later; not_discussed: not talked about), a short note of what happened, and at (where it was mainly discussed, "" if not discussed). Empty list when no agenda is given. Do not add items that are not in the agenda.
         - speakers: one item for each speaker label in the transcript, with label exactly as written between the brackets (without them) and name: the person's first name as the conversation shows it (with the glossary spelling when it is there). Leave name empty when you are not sure, and for a label that clearly covers more than one person (two people talk to each other under it, or several voices take turns). A wrong name is worse than none.
+
+        Before the transcript there may be hints about who a voice is, from earlier meetings. Treat them as likely, not certain: use them when the conversation does not contradict them, and leave the name empty if it does.
 
         Use only what is in the transcript. Write every text field in \(language), without Markdown formatting.
         \(glossaryInstruction(glossary))
@@ -253,8 +301,30 @@ enum MinutesGenerator {
         "type": "object",
         "properties": [
             "summary": ["type": "string"],
-            "topics": ["type": "array", "items": ["type": "string"]],
-            "decisions": ["type": "array", "items": ["type": "string"]],
+            "topics": [
+                "type": "array",
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "text": ["type": "string"],
+                        "at": ["type": "string"],
+                    ],
+                    "required": ["text", "at"],
+                    "additionalProperties": false,
+                ],
+            ],
+            "decisions": [
+                "type": "array",
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "text": ["type": "string"],
+                        "at": ["type": "string"],
+                    ],
+                    "required": ["text", "at"],
+                    "additionalProperties": false,
+                ],
+            ],
             "action_items": [
                 "type": "array",
                 "items": [
@@ -262,8 +332,24 @@ enum MinutesGenerator {
                     "properties": [
                         "description": ["type": "string"],
                         "owner": ["type": "string"],
+                        "due": ["type": "string"],
+                        "at": ["type": "string"],
                     ],
-                    "required": ["description", "owner"],
+                    "required": ["description", "owner", "due", "at"],
+                    "additionalProperties": false,
+                ],
+            ],
+            "agenda": [
+                "type": "array",
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "item": ["type": "string"],
+                        "status": ["type": "string", "enum": ["decided", "discussed", "postponed", "not_discussed"]],
+                        "note": ["type": "string"],
+                        "at": ["type": "string"],
+                    ],
+                    "required": ["item", "status", "note", "at"],
                     "additionalProperties": false,
                 ],
             ],
@@ -280,7 +366,7 @@ enum MinutesGenerator {
                 ],
             ],
         ],
-        "required": ["summary", "topics", "decisions", "action_items", "speakers"],
+        "required": ["summary", "topics", "decisions", "action_items", "speakers", "agenda"],
         "additionalProperties": false,
     ]
 
@@ -371,11 +457,13 @@ enum MinutesGenerator {
     ///   - context: one line with the date (and duration, when known) of the meeting.
     ///   - locale: the meeting language; the minutes are written in it.
     ///   - glossary: names and terms to spell exactly (from the glossary).
-    static func generate(transcript: String, context: String, locale: Locale, engine: MinutesEngine, glossary: [String] = []) async throws -> Minutes {
+    static func generate(transcript: String, context: String, locale: Locale, engine: MinutesEngine, glossary: [String] = [], agenda: String? = nil) async throws -> Minutes {
         let strings = MeetingLanguage.strings(for: locale)
         let prompt = systemPrompt(language: MeetingLanguage.displayName(locale), strings: strings, glossary: glossary)
+        let agendaText = agenda?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let userText = """
         \(context)
+        \(agendaText.isEmpty ? "No agenda was given." : "<agenda>\n\(agendaText)\n</agenda>")
 
         <transcript>
         \(transcript)
@@ -553,7 +641,7 @@ enum MinutesGenerator {
 
     private static func requestWithClaudeCode(_ request: AIRequest, executable: URL) async throws -> Any {
         let tool = "Claude Code"
-        var environment = baseEnvironment()
+        var environment = claudeEnvironment()
         // Single call: caching would only add cost (writing to the cache costs twice the input price).
         environment["DISABLE_PROMPT_CACHING"] = "1"
         let result = try await runProcess(
@@ -582,7 +670,7 @@ enum MinutesGenerator {
             let message = (json["result"] as? String) ?? "unknown error"
             if message.localizedCaseInsensitiveContains("login") || message.localizedCaseInsensitiveContains("logged in")
                 || message.localizedCaseInsensitiveContains("authenticate") {
-                throw MinutesError.tool(tool, "not logged in. Open Terminal, run “claude” and log in once.")
+                throw MinutesError.tool(tool, "not logged in. Open Terminal, run “\(claudeLoginCommand)” and log in once.")
             }
             throw MinutesError.tool(tool, message)
         }
@@ -686,6 +774,52 @@ enum MinutesGenerator {
     private static func schemaString(_ schema: [String: Any]) throws -> String {
         let data = try JSONSerialization.data(withJSONObject: schema)
         return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
+    // MARK: Which Claude account
+
+    /// The environment for `claude`: the chosen account's folder, and no API key, so the run uses
+    /// the Claude subscription (with `-p`, a key in the environment would be used and billed instead).
+    static func claudeEnvironment() -> [String: String] {
+        var environment = baseEnvironment()
+        environment.removeValue(forKey: "ANTHROPIC_API_KEY")
+        environment.removeValue(forKey: "ANTHROPIC_AUTH_TOKEN")
+        if let folder = Settings.shared.claudeConfigDirectory {
+            environment["CLAUDE_CONFIG_DIR"] = folder
+        } else {
+            environment.removeValue(forKey: "CLAUDE_CONFIG_DIR")
+        }
+        return environment
+    }
+
+    /// What to type in Terminal to log in to the chosen account.
+    static var claudeLoginCommand: String {
+        guard let folder = Settings.shared.claudeConfigDirectory else { return "claude" }
+        let shown = folder.hasPrefix(Paths.home.path + "/") ? "~" + folder.dropFirst(Paths.home.path.count) : folder
+        return "CLAUDE_CONFIG_DIR=\(shown.contains(" ") ? "\"\(shown)\"" : String(shown)) claude"
+    }
+
+    /// The account Claude Code will use, from `claude auth status`: the e-mail when it gives one,
+    /// otherwise how it is signed in, or nil when not logged in.
+    static func claudeAccount() async -> (loggedIn: Bool, label: String)? {
+        guard let executable = findClaudeCLI(),
+              let result = try? await runProcess(
+                  executable: executable, arguments: ["auth", "status"], stdin: nil,
+                  workDirectory: try workDirectory("claude-cwd"), environment: claudeEnvironment(),
+                  timeout: 15, toolName: "Claude Code"),
+              let json = (try? JSONSerialization.jsonObject(with: result.stdout)) as? [String: Any]
+        else { return nil }
+        guard (json["loggedIn"] as? Bool) == true else { return (false, "not logged in") }
+        func email(in value: Any) -> String? {
+            if let dictionary = value as? [String: Any] {
+                for (key, item) in dictionary where key.localizedCaseInsensitiveContains("email") {
+                    if let text = item as? String, text.contains("@") { return text }
+                }
+                for item in dictionary.values { if let found = email(in: item) { return found } }
+            }
+            return nil
+        }
+        return (true, email(in: json) ?? (json["authMethod"] as? String) ?? "logged in")
     }
 
     private static func baseEnvironment() -> [String: String] {

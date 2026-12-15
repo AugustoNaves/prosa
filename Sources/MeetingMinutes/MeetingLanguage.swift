@@ -23,6 +23,10 @@ struct MinutesStrings {
     let warning: String
     /// Label of one person told apart by voice in the meeting track; `%d` is their number.
     var person = "Person %d"
+    var due = "Due"
+    var agenda = "Agenda"
+    /// decided, discussed, postponed, not_discussed.
+    var agendaStatus = ["Decided", "Discussed", "Postponed", "Not discussed"]
 }
 
 /// The language spoken in the meetings. It drives three things:
@@ -107,7 +111,8 @@ enum MeetingLanguage {
             noTopics: "Nenhum tópico identificado.", noDecisions: "Nenhuma decisão registrada.", noActionItems: "Nenhuma tarefa combinada.",
             notGenerated: "(não gerado)", toBeDefined: "A definir",
             failure: "A ata não foi gerada (%@). A transcrição completa está abaixo.",
-            emptyTranscript: "Nenhuma fala foi reconhecida na gravação.", warning: "Aviso", person: "Pessoa %d"
+            emptyTranscript: "Nenhuma fala foi reconhecida na gravação.", warning: "Aviso", person: "Pessoa %d",
+            due: "Prazo", agenda: "Pauta", agendaStatus: ["Decidido", "Discutido", "Adiado", "Não discutido"]
         ),
         "es": MinutesStrings(
             title: "Acta de la Reunión", summary: "Resumen Ejecutivo", topics: "Principales Temas Tratados",
@@ -116,7 +121,8 @@ enum MeetingLanguage {
             noTopics: "No se identificaron temas.", noDecisions: "No se registraron decisiones.", noActionItems: "No se acordaron tareas.",
             notGenerated: "(no generado)", toBeDefined: "Por definir",
             failure: "El acta no se generó (%@). La transcripción completa está abajo.",
-            emptyTranscript: "No se reconoció ninguna voz en la grabación.", warning: "Aviso", person: "Persona %d"
+            emptyTranscript: "No se reconoció ninguna voz en la grabación.", warning: "Aviso", person: "Persona %d",
+            due: "Plazo", agenda: "Orden del día", agendaStatus: ["Decidido", "Discutido", "Aplazado", "No discutido"]
         ),
         "fr": MinutesStrings(
             title: "Compte rendu de réunion", summary: "Résumé", topics: "Principaux sujets abordés",

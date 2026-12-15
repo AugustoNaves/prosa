@@ -26,6 +26,17 @@ enum CommandLineMode {
             return blocking { try await process(URL(fileURLWithPath: args[1])) }
         case "--voices" where args.count >= 2:
             return blocking { await voices(args.dropFirst().prefix(2).map { URL(fileURLWithPath: $0) }) }
+        case "--excerpt" where args.count >= 2:
+            return accuracy(args, excerpt: true)
+        case "--score" where args.count >= 3:
+            return accuracy(args, excerpt: false)
+        case "--claude-account":
+            return blocking {
+                let account = await MinutesGenerator.claudeAccount()
+                print("Claude Code folder: \(Settings.shared.claudeConfigDirectory ?? "default (~/.claude)")")
+                print("Account: \(account?.label ?? "Claude Code did not answer")")
+                print("To log in: \(MinutesGenerator.claudeLoginCommand)")
+            }
         case "--regenerate" where args.count >= 2:
             return blocking { try await regenerate(URL(fileURLWithPath: args[1])) }
         case "--dictate" where args.count >= 2:
@@ -41,6 +52,11 @@ enum CommandLineMode {
               --transcribe <audio>     transcribe an audio file and print the result
               --process <folder>       write the minutes for a kept recording (folder with meta.json)
               --voices <audio> [audio] tell the voices apart (JSON), to compare two tracks
+              --excerpt <file.md> --from mm:ss --to mm:ss
+                                       print part of a transcript, to correct by hand as a reference
+              --score <file.md> <reference.md>
+                                       word error rate and right speaker against a corrected reference
+              --claude-account         which Claude account writes the minutes, and how to log in to it
               --regenerate <file.md>   rewrite the minutes of an .md from its transcript
               --dictate <audio>        run dictation on an audio file and print the text (nothing is typed)
               --dictate-live <audio>   play an audio file into live dictation at real speed and show
@@ -49,6 +65,28 @@ enum CommandLineMode {
             """)
             return 64
         }
+    }
+
+    private static func accuracy(_ args: [String], excerpt: Bool) -> Int32 {
+        func option(_ name: String) -> Int? {
+            guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
+            return MarkdownWriter.clockSeconds(args[index + 1])
+        }
+        guard let minutes = try? String(contentsOfFile: args[1], encoding: .utf8) else {
+            FileHandle.standardError.write(Data("Could not read \(args[1])\n".utf8))
+            return 1
+        }
+        if excerpt {
+            let from = option("--from") ?? 0
+            print(AccuracyScore.excerpt(of: minutes, from: from, to: option("--to") ?? from + 300))
+            return 0
+        }
+        guard let reference = try? String(contentsOfFile: args[2], encoding: .utf8) else {
+            FileHandle.standardError.write(Data("Could not read \(args[2])\n".utf8))
+            return 1
+        }
+        print(AccuracyScore.report(AccuracyScore.score(minutes: minutes, reference: reference)))
+        return 0
     }
 
     private static func blocking(_ work: @escaping @Sendable () async throws -> Void) -> Int32 {
@@ -197,7 +235,7 @@ enum CommandLineMode {
         quick.stop()
         let raw = await accurate.finish(timeout: 2.5) ?? ""
         print(String(format: "        final text ready %.2f s after stopping%@", Date().timeIntervalSince(stoppedAt), raw.isEmpty ? " (empty: the app would transcribe the recording)" : ""))
-        let corrected = Glossary.load().apply(to: raw)
+        let corrected = Glossary.load().apply(to: DictationPipeline.withCommands(raw))
         let edit = LiveTyper.edit(from: typed.current(), to: corrected)
         print("        corrects: \(describe(edit))")
         print("Heard:  \(raw)")

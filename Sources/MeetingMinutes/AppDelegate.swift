@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var dictationHotKey: HotKey?
     private var dictationHotKeyOK = true
     private var learningGlossary = false
+    /// The Claude account in use, as Claude Code last reported it (nil until it answers).
+    private var claudeAccountLabel: String?
     private var timer: Timer?
 
     // Processing queue: one meeting at a time, to keep the Mac light.
@@ -69,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         Log.info("App launched.")
         logPermissions()
+        AudioRetention.apply()
     }
 
     private func logPermissions() {
@@ -431,9 +434,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         menu.addItem(item(recorder.isRecording ? "Stop Recording" : "Start Recording", #selector(toggleFromMenu)))
+        menu.addItem(item(Settings.shared.pendingAgenda == nil ? "Meeting Agenda…" : "Meeting Agenda… ✓", #selector(editAgenda)))
         menu.addItem(.separator())
 
         menu.addItem(item("Open Minutes…", #selector(openMinutesViewer)))
+        menu.addItem(item("This Week…", #selector(openWeek)))
         if let last = Settings.shared.lastMinutesPath, FileManager.default.fileExists(atPath: last) {
             menu.addItem(item("Open Latest Minutes", #selector(openLastMinutes)))
         }
@@ -466,7 +471,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Change Minutes Folder…", #selector(changeMinutesFolder)))
         menu.addItem(toggle("Sound on Start and Stop", Settings.shared.playSounds, #selector(toggleSounds)))
         menu.addItem(toggle("Keep Meeting Audio", Settings.shared.keepAudio, #selector(toggleKeepAudio)))
+        let retention = NSMenu()
+        for days in AudioRetention.choices {
+            let option = item(days == 0 ? "Never" : "\(days) Days", #selector(selectAudioRetention(_:)))
+            option.tag = days
+            option.state = Settings.shared.keepAudioDays == days ? .on : .off
+            retention.addItem(option)
+        }
+        let retentionItem = NSMenuItem(title: "Delete Kept Audio After: \(Settings.shared.keepAudioDays == 0 ? "Never" : "\(Settings.shared.keepAudioDays) Days")", action: nil, keyEquivalent: "")
+        retentionItem.submenu = retention
+        menu.addItem(retentionItem)
         menu.addItem(toggle("Tell Speakers Apart by Voice", Settings.shared.separateVoices, #selector(toggleSeparateVoices)))
+        let voices = NSMenu()
+        voices.addItem(toggle("Remember Voices by Name", Settings.shared.voiceLibrary, #selector(toggleVoiceLibrary)))
+        let known = VoiceLibrary.shared.names
+        let count = NSMenuItem(title: known.isEmpty ? "No voices remembered" : "Remembered: \(known.joined(separator: ", "))", action: nil, keyEquivalent: "")
+        count.isEnabled = false
+        voices.addItem(count)
+        for name in known {
+            let one = item("Forget \(name)…", #selector(forgetOneVoice(_:)))
+            one.representedObject = name
+            voices.addItem(one)
+        }
+        let forget = item("Forget All Voices…", #selector(forgetVoices))
+        forget.isEnabled = !known.isEmpty
+        voices.addItem(forget)
+        let voicesItem = NSMenuItem(title: "Voice Library", action: nil, keyEquivalent: "")
+        voicesItem.submenu = voices
+        menu.addItem(voicesItem)
         menu.addItem(toggle("Open at Login", LoginItem.isEnabled, #selector(toggleLoginItem)))
         let permissions = item("Check Permissions…", #selector(runOnboardingFromMenu))
         permissions.isEnabled = !onboardingRunning && !recorder.isRecording
@@ -559,6 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let modelItem = NSMenuItem(title: "Minutes Model: \(MinutesModel.current.shortName)", action: nil, keyEquivalent: "")
             modelItem.submenu = models
             menu.addItem(modelItem)
+            if case .claudeCode = currentEngine { addClaudeAccountMenu(to: menu) }
         case let .compatible(connection):
             let service = connection.service
             let models = NSMenu()
@@ -584,6 +617,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item("Set Claude API Key…", #selector(configureAPIKey)))
         } else {
             menu.addItem(item("Remove Claude API Key", #selector(removeAPIKey)))
+        }
+    }
+
+    /// Which Claude account writes the minutes, when there is more than one on this Mac: each
+    /// account has its own Claude Code folder (~/.claude is the one `claude` uses in Terminal).
+    private func addClaudeAccountMenu(to menu: NSMenu) {
+        let folder = Settings.shared.claudeConfigDirectory
+        let accounts = NSMenu()
+        accounts.autoenablesItems = false
+        let standard = item("Default (~/.claude)", #selector(selectDefaultClaudeAccount))
+        standard.state = folder == nil ? .on : .off
+        accounts.addItem(standard)
+        if let folder {
+            let chosen = NSMenuItem(title: (folder as NSString).abbreviatingWithTildeInPath, action: nil, keyEquivalent: "")
+            chosen.state = .on
+            chosen.isEnabled = false
+            accounts.addItem(chosen)
+        }
+        accounts.addItem(item("Choose Another Account Folder…", #selector(chooseClaudeAccountFolder)))
+        accounts.addItem(.separator())
+        let status = NSMenuItem(title: claudeAccountLabel.map { "In use: \($0)" } ?? "Checking the account…", action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        accounts.addItem(status)
+        accounts.addItem(item("How to Log In to This Account…", #selector(showClaudeLogin)))
+        let name = folder.map { ($0 as NSString).lastPathComponent } ?? "Default"
+        let accountItem = NSMenuItem(title: "Claude Account: \(name)", action: nil, keyEquivalent: "")
+        accountItem.submenu = accounts
+        menu.addItem(accountItem)
+        refreshClaudeAccount()
+    }
+
+    /// Asks Claude Code which account it would use; shown the next time the menu opens.
+    private func refreshClaudeAccount() {
+        Task {
+            let account = await MinutesGenerator.claudeAccount()
+            claudeAccountLabel = account?.label ?? "Claude Code did not answer"
+        }
+    }
+
+    @objc private func selectDefaultClaudeAccount() {
+        Settings.shared.claudeConfigDirectory = nil
+        claudeAccountLabel = nil
+        Log.info("Claude account: the default folder.")
+        refreshClaudeAccount()
+    }
+
+    @objc private func chooseClaudeAccountFolder() {
+        NSApp.activate()
+        let panel = NSOpenPanel()
+        panel.title = "Choose the Claude Code folder of the account"
+        panel.message = "Each Claude account has its own folder. Pick an existing one, or create a new one (for example .claude-work in your home folder) and log in to it."
+        panel.prompt = "Use This Folder"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.showsHiddenFiles = true
+        panel.directoryURL = Paths.home
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let path = url.standardizedFileURL.path
+        Settings.shared.claudeConfigDirectory = path == Paths.home.appendingPathComponent(".claude").path ? nil : path
+        claudeAccountLabel = nil
+        Log.info("Claude account: folder changed.")
+        Task {
+            let account = await MinutesGenerator.claudeAccount()
+            claudeAccountLabel = account?.label ?? "Claude Code did not answer"
+            if account?.loggedIn == false { showClaudeLogin() }
+        }
+    }
+
+    @objc private func showClaudeLogin() {
+        NSApp.activate()
+        let command = MinutesGenerator.claudeLoginCommand
+        let alert = NSAlert()
+        alert.messageText = "Log in to this Claude account"
+        alert.informativeText = "Open Terminal, run the command below and log in with the account that should write the minutes. Prosa then uses it; the other account stays as it is.\n\n\(command)"
+        alert.addButton(withTitle: "Copy Command")
+        alert.addButton(withTitle: "Close")
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(command, forType: .string)
         }
     }
 
@@ -635,6 +748,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let writer = MinutesGenerator.currentEngine().provider?.shortTitle
         submenu.addItem(toggle("Type as You Speak", Settings.shared.dictationTypeLive, #selector(toggleDictationTypeLive)))
+        submenu.addItem(toggle("Voice Commands (“nova linha”, “ponto final”…)", DictationCommands.isEnabled, #selector(toggleVoiceCommands)))
         submenu.addItem(toggle("Clean Up Text with AI" + (writer.map { " (\($0))" } ?? ""), Settings.shared.dictationCleanUp, #selector(toggleDictationCleanUp)))
         if !TextInserter.canPaste {
             submenu.addItem(item("Allow Typing into Other Apps…", #selector(allowTyping)))
@@ -676,6 +790,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let path = Settings.shared.lastMinutesPath else { return }
         MinutesViewer.shared.show(selecting: URL(fileURLWithPath: path))
     }
+
+    @objc private func openWeek() { MinutesViewer.shared.showWeek() }
 
     @objc private func openMinutesViewer() { MinutesViewer.shared.show() }
 
@@ -953,6 +1069,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleDictationCleanUp() { Settings.shared.dictationCleanUp.toggle() }
+    @objc private func toggleVoiceCommands() { DictationCommands.isEnabled.toggle() }
     @objc private func toggleDictationTypeLive() { Settings.shared.dictationTypeLive.toggle() }
     @objc private func toggleGlossaryLearning() { Settings.shared.glossaryAutoLearn.toggle() }
     @objc private func updateGlossaryNow() { learnGlossary(manual: true) }
@@ -989,6 +1106,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleSounds() { Settings.shared.playSounds.toggle() }
     @objc private func toggleKeepAudio() { Settings.shared.keepAudio.toggle() }
     @objc private func toggleSeparateVoices() { Settings.shared.separateVoices.toggle() }
+
+    @objc private func selectAudioRetention(_ sender: NSMenuItem) {
+        Settings.shared.keepAudioDays = sender.tag
+        Log.info("Kept audio is deleted after: \(sender.tag == 0 ? "never" : "\(sender.tag) days").")
+        AudioRetention.apply()
+    }
+
+    /// The agenda for the next (or current) meeting: the minutes then say what happened to each item.
+    @objc private func editAgenda() {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Meeting agenda"
+        alert.informativeText = "Paste the agenda of your next meeting, one item per line. The minutes will say, for each item, whether it was decided, discussed, postponed or not discussed. It is used once, for the next minutes."
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 180))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let text = NSTextView(frame: scroll.bounds)
+        text.isRichText = false
+        text.font = .systemFont(ofSize: NSFont.systemFontSize)
+        text.autoresizingMask = [.width]
+        text.string = Settings.shared.pendingAgenda ?? ""
+        scroll.documentView = text
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Clear")
+        alert.window.initialFirstResponder = text
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            Settings.shared.pendingAgenda = text.string
+            Log.info("Meeting agenda saved for the next minutes (\(text.string.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count) item(s)).")
+        case .alertThirdButtonReturn:
+            Settings.shared.pendingAgenda = nil
+        default:
+            break
+        }
+    }
+
+    @objc private func toggleVoiceLibrary() {
+        if Settings.shared.voiceLibrary {
+            Settings.shared.voiceLibrary = false
+            Log.info("Voice library: off (the voices already remembered stay until you forget them).")
+            return
+        }
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Remember voices by name?"
+        alert.informativeText = "Prosa will keep, on this Mac only, a voice print of each person once they are named in your minutes, and use it to name them in the next meetings. A voice print identifies a person: it is biometric data under privacy laws such as the LGPD, so tell the people you meet with and get their agreement. You can forget all voices at any time from this menu."
+        alert.addButton(withTitle: "Turn On")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Settings.shared.voiceLibrary = true
+        Log.info("Voice library: on.")
+    }
+
+    @objc private func forgetOneVoice(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Forget \(name)'s voice?"
+        alert.informativeText = "The voice print is deleted from this Mac and \(name) is no longer suggested in the next meetings. This cannot be undone."
+        alert.addButton(withTitle: "Forget")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        VoiceLibrary.shared.forget(name)
+    }
+
+    @objc private func forgetVoices() {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Forget all remembered voices?"
+        alert.informativeText = "The voice prints of \(VoiceLibrary.shared.names.joined(separator: ", ")) are deleted from this Mac. This cannot be undone. Minutes already written do not change."
+        alert.addButton(withTitle: "Forget")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        VoiceLibrary.shared.forgetAll()
+    }
     @objc private func toggleLoginItem() { LoginItem.set(enabled: !LoginItem.isEnabled) }
     @objc private func runOnboardingFromMenu() { runOnboarding() }
     @objc private func openLog() { NSWorkspace.shared.open(Log.fileURL) }
