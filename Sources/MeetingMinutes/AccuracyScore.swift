@@ -41,8 +41,8 @@ enum AccuracyScore {
         let times = referenceLines.compactMap(\.time)
         let candidate = MeetingAlerts.transcriptLines(transcriptPart(of: minutes)).filter { line in
             guard let first = times.min(), let last = times.max() else { return true }
-            // The reference's range, plus the length of its last line (lines carry a start time only).
-            return line.time >= first && line.time <= last + 30
+            // The lines that start inside the reference's range (each line carries its start time).
+            return line.time >= first && line.time <= last
         }
         let hypothesis = candidate.flatMap { line in TranscriptBuilder.normalizedWords(line.text).map { Word(text: $0, speaker: line.speaker) } }
         let truth = referenceLines.flatMap { line in TranscriptBuilder.normalizedWords(line.text).map { Word(text: $0, speaker: line.speaker) } }
