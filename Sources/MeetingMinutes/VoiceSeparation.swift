@@ -68,22 +68,31 @@ enum VoiceSeparation {
     ///
     /// It happens when you are in a room whose sound reaches the call through another computer, or
     /// when the call plays on speakers: the microphone then hears the same people again. Both must
-    /// hold: the voices sound alike, and they speak at the same moments.
+    /// hold: the voices sound alike, and they speak at the same moments. A voice can sound quite
+    /// different through two microphones, so less likeness is enough when the timing leaves no
+    /// doubt: your own voice on headphones coincides with someone in the call only 3–5% of its time.
     static func alsoInMeeting(microphone: Track, meeting: Track) -> [Int: Int] {
         var matches: [Int: Int] = [:]
         for (person, print) in microphone.prints {
             let mine = microphone.turns.filter { $0.person == person }
             let total = mine.reduce(0) { $0 + $1.end - $1.start }
             guard total > 0 else { continue }
-            let best = meeting.prints.map { (person: $0.key, likeness: likeness(print, $0.value)) }.max { $0.likeness < $1.likeness }
-            guard let best, best.likeness >= 0.6 else { continue }
-            let theirs = meeting.turns.filter { $0.person == best.person }
-            let shared = mine.reduce(0.0) { sum, a in
-                sum + theirs.reduce(0.0) { $0 + max(0, min(a.end, $1.end) - max(a.start, $1.start)) }
+            let candidates = meeting.prints.map { other -> (person: Int, likeness: Double, shared: Double) in
+                let theirs = meeting.turns.filter { $0.person == other.key }
+                let shared = mine.reduce(0.0) { sum, a in
+                    sum + theirs.reduce(0.0) { $0 + max(0, min(a.end, $1.end) - max(a.start, $1.start)) }
+                }
+                return (other.key, likeness(print, other.value), shared / total)
             }
-            if shared / total >= 0.5 { matches[person] = best.person }
+            let accepted = candidates.filter { isSamePerson(likeness: $0.likeness, shared: $0.shared) }
+            if let best = accepted.max(by: { $0.shared < $1.shared }) { matches[person] = best.person }
         }
         return matches
+    }
+
+    /// Alike (0.6) and together half the time, or less alike (0.4) but together most of the time.
+    static func isSamePerson(likeness: Double, shared: Double) -> Bool {
+        (likeness >= 0.6 && shared >= 0.5) || (likeness >= 0.4 && shared >= 0.7)
     }
 
     /// Renumbers the speakers 1, 2, 3… in the order they first speak, and sorts the turns.

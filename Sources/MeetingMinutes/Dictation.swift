@@ -8,6 +8,8 @@ import Carbon.HIToolbox
 /// One dictation: what the recognizer heard and the text that was typed.
 struct DictationRecord: Codable {
     let date: Date
+    /// What the recognizer heard (with voice commands carried out, so the glossary never learns
+    /// "vírgula → ,").
     let raw: String
     let text: String
     let app: String?
@@ -57,7 +59,7 @@ enum DictationHistory {
 /// polish it. Used by the shortcut and by `--dictate` on the command line.
 enum DictationPipeline {
     struct Outcome {
-        /// What the speech recognizer heard.
+        /// What the speech recognizer heard, with voice commands carried out (if they are on).
         let raw: String
         /// The text to type.
         let text: String
@@ -66,13 +68,22 @@ enum DictationPipeline {
         let note: String?
     }
 
-    static func run(audioURL: URL, cleanUp: Bool, progress: @escaping @Sendable (String) -> Void = { _ in }) async -> Outcome {
-        let (raw, note) = await transcribe(audioURL: audioURL)
+    /// - app: the app the text is for (its glossary sections apply). On the command line,
+    ///   `-dictationTestApp Mail` stands for it.
+    static func run(audioURL: URL, cleanUp: Bool, app: String? = nil, progress: @escaping @Sendable (String) -> Void = { _ in }) async -> Outcome {
+        let (heard, note) = await transcribe(audioURL: audioURL)
+        let raw = withCommands(heard)
         guard !raw.isEmpty else { return Outcome(raw: "", text: "", polished: false, note: note) }
-        let corrected = Glossary.load().apply(to: raw)
+        let glossary = Glossary.load().forApp(app ?? UserDefaults.standard.string(forKey: "dictationTestApp"))
+        let corrected = glossary.apply(to: raw)
         guard cleanUp else { return Outcome(raw: raw, text: corrected, polished: false, note: nil) }
         progress("Polishing…")
-        return await polish(raw: raw, corrected: corrected)
+        return await polish(raw: raw, corrected: corrected, glossary: glossary)
+    }
+
+    /// The voice commands carried out on what the recognizer heard (when they are on).
+    static func withCommands(_ heard: String) -> String {
+        DictationCommands.isEnabled ? DictationCommands.apply(to: heard) : heard
     }
 
     /// The accurate on-device transcription of the whole recording.
@@ -90,13 +101,13 @@ enum DictationPipeline {
     }
 
     /// The AI clean-up; on failure, the glossary-corrected text is kept.
-    static func polish(raw: String, corrected: String) async -> Outcome {
+    static func polish(raw: String, corrected: String, glossary: Glossary? = nil) async -> Outcome {
         let engine = MinutesGenerator.currentEngine()
         if case .none = engine {
             return Outcome(raw: raw, text: corrected, polished: false, note: MinutesError.noEngine.localizedDescription)
         }
         do {
-            let cleaned = try await MinutesGenerator.cleanUpDictation(corrected, glossary: Glossary.load(), locale: MeetingLanguage.locale, engine: engine)
+            let cleaned = try await MinutesGenerator.cleanUpDictation(corrected, glossary: glossary ?? Glossary.load(), locale: MeetingLanguage.locale, engine: engine)
             return Outcome(raw: raw, text: cleaned, polished: true, note: nil)
         } catch {
             Log.error("Dictation: clean-up failed, keeping the text without it: \(error.localizedDescription)")
@@ -433,13 +444,15 @@ final class LiveTyper {
 
     /// Brings the typed text to `target` (keys must be released): only the part that differs is
     /// changed. Returns false if it was not allowed to (the person clicked, typed or left).
+    /// Line breaks become spaces (a typed one can send a message), unless `keepLineBreaks` (the
+    /// person asked for them with a voice command): then the part with them is pasted.
     @discardableResult
-    func replace(with rawTarget: String) -> Bool {
+    func replace(with rawTarget: String, keepLineBreaks: Bool = false) -> Bool {
         guard mayType else { return false }
-        let target = rawTarget.replacingOccurrences(of: "\n", with: " ")
+        let target = keepLineBreaks ? rawTarget : rawTarget.replacingOccurrences(of: "\n", with: " ")
         let edit = Self.edit(from: typed, to: target)
         if edit.deletions == 0 && edit.insertion.isEmpty { return true }
-        if edit.deletions <= Self.maxTypedCorrection && edit.insertion.count <= 40 {
+        if edit.deletions <= Self.maxTypedCorrection && edit.insertion.count <= 40 && !edit.insertion.contains("\n") {
             KeyTyper.backspace(edit.deletions)
             KeyTyper.type(edit.insertion)
         } else {
@@ -781,7 +794,16 @@ final class DictationController {
     /// Called when a dictation could not even start.
     var onProblem: ((String) -> Void)?
 
-    static let tapThreshold: TimeInterval = 0.35
+    nonisolated static let tapThreshold: TimeInterval = 0.6
+    /// Until the microphone sends sound (a Bluetooth headset takes 1–2 s to switch to call mode),
+    /// a release this early cannot be the end of a sentence: there is nothing to transcribe.
+    nonisolated static let silentTapThreshold: TimeInterval = 1.5
+
+    /// True when letting the shortcut go should keep listening (hands-free) instead of finishing.
+    nonisolated static func isTap(held: TimeInterval, soundArrived: Bool) -> Bool {
+        held < tapThreshold || (!soundArrived && held < silentTapThreshold)
+    }
+
     static let maxDuration: TimeInterval = 10 * 60
     /// A pause this long counts as the end of a word: the last word is typed too.
     nonisolated static let pauseFlush: TimeInterval = 0.6
@@ -800,6 +822,8 @@ final class DictationController {
     private var limitTimer: Timer?
     private var pauseTimer: Timer?
     private var lastLive = ""
+    /// The app in front when the dictation started: its glossary sections apply.
+    private var dictationApp: String?
     /// Counts dictations, so a late AI clean-up never touches the text of a newer one.
     private var generation = 0
     /// The shortcut was pressed while the previous dictation was being finished.
@@ -816,7 +840,7 @@ final class DictationController {
 
     func keyUp() {
         guard state == .listening, !handsFree, let pressDate else { return }
-        if Date().timeIntervalSince(pressDate) < Self.tapThreshold {
+        if Self.isTap(held: Date().timeIntervalSince(pressDate), soundArrived: meter.soundDelay != nil) {
             handsFree = true
             Log.info("Dictation: quick tap, so it keeps listening until the shortcut is pressed again.")
             hud.show(.handsFree)
@@ -838,7 +862,8 @@ final class DictationController {
         let focus = mayType ? FocusInspector.focus() : .unknown
         let typeLive: Bool
         let why: String
-        let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "the app in front"
+        dictationApp = NSWorkspace.shared.frontmostApplication?.localizedName
+        let appName = dictationApp ?? "the app in front"
         if !mayType {
             typeLive = false
             why = "no Accessibility permission yet: the text will be copied"
@@ -930,7 +955,7 @@ final class DictationController {
     /// speaking), and the last one too once you pause.
     private func liveUpdate(_ text: String) {
         guard state == .listening, let typer, !typer.interrupted else { return }
-        let corrected = Glossary.load().apply(to: text)
+        let corrected = Glossary.load().forApp(dictationApp).apply(to: text)
         lastLive = corrected
         typer.append(stableFrom: corrected)
         pauseTimer?.invalidate()
@@ -994,19 +1019,24 @@ final class DictationController {
         }
     }
 
-    private func finish(raw: String, note: String?, app: String?, stoppedAt: Date) async {
+    private func finish(raw heard: String, note: String?, app: String?, stoppedAt: Date) async {
         let typer = self.typer
         self.typer = nil
         let cleanUp = Settings.shared.dictationCleanUp
+        // Voice commands ("vírgula", "nova linha"…) are carried out here, on the final text.
+        let raw = DictationPipeline.withCommands(heard)
+        if raw != heard { Log.info("Dictation: voice commands carried out.") }
 
         guard !raw.isEmpty else {
             if let note {
                 onProblem?("Dictation failed: \(note)")
+            } else if !heard.isEmpty {
+                Log.info("Dictation: nothing left after the voice commands.")
             } else {
                 Log.info("Dictation: nothing was recognized.")
                 NSSound(named: "Funk")?.play()
             }
-            // Nothing recognized: take back anything typed live.
+            // Nothing recognized (or all of it deleted): take back anything typed live.
             if let typer, !typer.typed.isEmpty {
                 await KeyTyper.waitForModifiersReleased(timeout: 1.0)
                 typer.replace(with: "")
@@ -1017,13 +1047,15 @@ final class DictationController {
             return
         }
 
-        let corrected = Glossary.load().apply(to: raw)
+        let lineBreaks = raw.contains("\n") && !heard.contains("\n")
+        let glossary = Glossary.load().forApp(dictationApp)
+        let corrected = glossary.apply(to: raw)
         let delivery: Delivery
         var finalText = corrected
 
         if let typer {
             await KeyTyper.waitForModifiersReleased(timeout: 1.0)
-            delivery = typer.replace(with: corrected) ? .typed : .leftAlone
+            delivery = typer.replace(with: corrected, keepLineBreaks: lineBreaks) ? .typed : .leftAlone
             if delivery == .leftAlone {
                 Log.info("Dictation: the text was left as you edited it.")
             }
@@ -1034,7 +1066,7 @@ final class DictationController {
                 typer.stop()
                 await sendReturnIfAsked()
             } else if delivery == .typed && cleanUp {
-                polishInBackground(raw: raw, corrected: corrected, typer: typer, app: app)
+                polishInBackground(raw: raw, corrected: corrected, glossary: glossary, keepLineBreaks: lineBreaks, typer: typer, app: app)
             } else {
                 typer.stop()
             }
@@ -1042,7 +1074,7 @@ final class DictationController {
             if cleanUp {
                 step = "Polishing…"
                 onChange?()
-                let outcome = await DictationPipeline.polish(raw: raw, corrected: corrected)
+                let outcome = await DictationPipeline.polish(raw: raw, corrected: corrected, glossary: glossary)
                 finalText = outcome.text
             }
             await KeyTyper.waitForModifiersReleased(timeout: 1.0)
@@ -1057,18 +1089,18 @@ final class DictationController {
 
     /// The AI clean-up arrives a few seconds later. It only replaces the text if nothing happened
     /// in between: no new dictation, no typing or clicking, same app in front.
-    private func polishInBackground(raw: String, corrected: String, typer: LiveTyper, app: String?) {
+    private func polishInBackground(raw: String, corrected: String, glossary: Glossary, keepLineBreaks: Bool, typer: LiveTyper, app: String?) {
         let generation = self.generation
         let controller = self
         Task { @MainActor in
-            let outcome = await DictationPipeline.polish(raw: raw, corrected: corrected)
+            let outcome = await DictationPipeline.polish(raw: raw, corrected: corrected, glossary: glossary)
             defer { typer.stop() }
             guard outcome.polished, outcome.text != corrected else { return }
             guard controller.generation == generation, controller.state == .idle else {
                 Log.info("Dictation: AI clean-up skipped (a new dictation started).")
                 return
             }
-            if typer.replace(with: outcome.text) {
+            if typer.replace(with: outcome.text, keepLineBreaks: keepLineBreaks) {
                 Log.info("Dictation: AI clean-up applied.")
                 DictationHistory.append(DictationRecord(date: Date(), raw: raw, text: outcome.text, app: app))
             } else {

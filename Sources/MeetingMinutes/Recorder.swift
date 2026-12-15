@@ -11,6 +11,8 @@ struct SessionMeta: Codable {
     /// Locale identifier of the meeting language at recording time.
     var language: String?
     var warnings: [String] = []
+    /// The agenda pasted before the meeting ("Meeting Agenda…" in the menu), if any.
+    var agenda: String?
 
     static let fileName = "meta.json"
     static let micFile = "you.caf"

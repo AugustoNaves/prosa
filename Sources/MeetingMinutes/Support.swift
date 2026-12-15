@@ -126,6 +126,32 @@ final class Settings {
         set { defaults.set(newValue, forKey: "keepAudio") }
     }
 
+    /// The agenda pasted for the next (or current) meeting; used once, then cleared.
+    var pendingAgenda: String? {
+        get { defaults.string(forKey: "pendingAgenda").flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } }
+        set { defaults.set(newValue, forKey: "pendingAgenda") }
+    }
+
+    /// The pending agenda, removed so the next meeting does not get it too.
+    func takePendingAgenda() -> String? {
+        let agenda = pendingAgenda
+        if agenda != nil { pendingAgenda = nil }
+        return agenda
+    }
+
+    /// Kept meeting audio older than this many days is deleted (0 = never).
+    var keepAudioDays: Int {
+        get { defaults.integer(forKey: "keepAudioDays") }
+        set { defaults.set(newValue, forKey: "keepAudioDays") }
+    }
+
+    /// Remember voices by name between meetings (voice prints stay on this Mac). Off by default:
+    /// a voice print is biometric data, so people should agree first.
+    var voiceLibrary: Bool {
+        get { defaults.bool(forKey: "voiceLibrary") }
+        set { defaults.set(newValue, forKey: "voiceLibrary") }
+    }
+
     /// Tells the other people in the meeting apart by voice ("[Person 1]", "[Person 2]"), on this Mac.
     var separateVoices: Bool {
         get { defaults.bool(forKey: "separateVoices") }
@@ -156,6 +182,13 @@ final class Settings {
     }
 
     /// Claude model used by Claude Code and the API.
+    /// The Claude Code configuration folder to use (one per Claude account). nil = Claude Code's
+    /// own default (~/.claude), the account `claude` uses in Terminal.
+    var claudeConfigDirectory: String? {
+        get { defaults.string(forKey: "claudeConfigDirectory").flatMap { $0.isEmpty ? nil : $0 } }
+        set { defaults.set(newValue, forKey: "claudeConfigDirectory") }
+    }
+
     var minutesModel: String {
         get { defaults.string(forKey: "minutesModel") ?? "claude-opus-5-5" }
         set { defaults.set(newValue, forKey: "minutesModel") }

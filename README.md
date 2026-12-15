@@ -128,6 +128,8 @@ Live typing is careful with your text:
 
 Turn off **Type as You Speak** to have the whole text pasted once, at the end.
 
+**Voice commands** (menu: Dictation › Voice Commands, on by default), in Portuguese or English: “nova linha” / “new line”, “novo parágrafo” / “new paragraph”, “vírgula” / “comma”, “ponto final” / “period”, “ponto de interrogação” / “question mark”, “dois pontos” / “colon”, and “apaga a última frase” / “delete last sentence”. They take effect in the final text, and only at a pause (the start or end of the dictation, next to punctuation or to another command), never when the word is part of the sentence: “a vírgula do contrato” and “nova linha de crédito” stay as they are.
+
 Typing into other apps needs **Prosa** turned on in *Privacy & Security › Accessibility*. The first-launch setup asks for it, and so does the first dictation if it is still off; until it is on, the text goes to the clipboard and a notification asks you to press ⌘V. Every reinstall turns it off again (see section 6). The log says, for every dictation, whether it typed live and why not.
 
 The shortcut can be changed (or dictation turned off) in the menu, under **Dictation**.
@@ -148,6 +150,8 @@ The shortcut can be changed (or dictation turned off) in the menu, under **Dicta
 
 You do not have to write it. With **Learn Glossary Automatically** on (default), the AI reads your recent dictations (what the recognizer heard next to the corrected text) and your recent minutes (where names are spelled from context), and adds only what is new and clear. It never removes what you wrote. It learns after each meeting and after every 15 dictations, or right away with **Update Glossary Now**. You can edit the file at any time (**Open Glossary**); a wrong entry can simply be deleted.
 
+**Per context:** a heading with a scope in parentheses applies only there. `## Terms (Mail)` or `## Corrections (Mail, Outlook)` apply to dictations started with that app in front (its name, or a whole word of it); `## Terms (Meetings)` and `## Corrections (Meetings)` (or “Reuniões”) apply only to meeting minutes. Sections without a scope apply everywhere, as before, and the automatic learning keeps writing to them.
+
 The glossary is used by dictation and by the meeting minutes: corrections fix the transcript, and the terms go to the AI that writes the minutes.
 
 ### The minutes file
@@ -155,11 +159,17 @@ The glossary is used by dictation and by the meeting minutes: corrections fix th
 ```markdown
 # Meeting Minutes - November 23, 2026 at 5:58 PM
 
+> **Warning:** 1 task(s) without an owner.
+
 ## Executive Summary
 ## Key Topics Discussed
+## Agenda
+- **Decided:** Launch date — moved to the 15th — [00:04:12]
+- **Not discussed:** Hiring
 ## Decisions Made
+- The launch moves to the 15th. — [00:04:12]
 ## Next Steps / Action Items
-- [ ] Send the sales figures by Thursday. — **Owner:** Ana
+- [ ] Send the sales figures. — **Owner:** Ana — **Due:** 11/27/2026 — [00:06:30]
 
 ---
 
@@ -168,6 +178,11 @@ The glossary is used by dictation and by the meeting minutes: corrections fix th
 **[00:00:11] [Meeting]:** Great. We still need to decide who presents on Friday.
 ```
 
+- **Times:** every decision, task and agenda item ends with the moment it was said (`[00:04:12]`); in the minutes reader, a click goes to that line of the transcript.
+- **Due dates:** "by Thursday" becomes the date itself, worked out from the day of the meeting. A date nobody said is never made up.
+- **Agenda:** paste it before the meeting with **Meeting Agenda…** in the menu, one item per line. The minutes then say, for each item, whether it was decided, discussed, postponed or not discussed. It is used once.
+- **Warnings** at the top point at what deserves a second look: voices without a name, tasks without an owner, [You] lines that repeat someone else, very quiet audio, or the Mac sleeping while the minutes were being written (lid closed).
+
 The headings and the `[You]` / `[Meeting]` labels follow the meeting language (built-in translations for English, Portuguese, Spanish, French, German and Italian; other languages get English headings with the content in the meeting language).
 
 ### The menu
@@ -175,7 +190,8 @@ The headings and the `[You]` / `[Meeting]` labels follow the meeting language (b
 | Item | What it does |
 |---|---|
 | Start / Stop Recording | Same as the shortcut |
-| Open Minutes… | Opens Prosa's reader: every meeting in a list (newest first), the minutes formatted on the right, a search over all minutes and transcripts, and buttons to copy the minutes or open the `.md`. Clicking a "Minutes ready" notification opens it too |
+| Open Minutes… | Opens Prosa's reader: every meeting in a list (newest first), the minutes formatted on the right, a search over all minutes and transcripts, and buttons to copy the minutes or open the `.md`. Clicking a "Minutes ready" notification opens it too. A time at the end of a topic, decision, task or agenda item (`[00:04:12]`) jumps to that line of the transcript. With **Keep Meeting Audio** on, each line has a play button that plays both tracks from that moment (Esc stops). **Pergunte às atas** (Ask the minutes) finds the passages of all your minutes that answer a question, on the Mac; **Responder com a IA** then sends only those passages to the AI chosen in the menu, which answers citing meeting and time (it asks before the first time) |
+| This Week… | Opens the reader on the week: every decision and task of the last 7 days, meeting by meeting, with owner and due date (⌘[ and ⌘] move a week; built from the files, no AI) |
 | Open Minutes Folder | Opens the folder where the minutes are saved |
 | Open Latest Minutes | Opens the last minutes in the reader |
 | Regenerate Minutes from .md… | Sends the transcript of an existing `.md` to the AI again and rewrites the minutes part (useful if the internet dropped at the time) |
@@ -183,12 +199,16 @@ The headings and the `[You]` / `[Meeting]` labels follow the meeting language (b
 | Meeting Language | The language spoken in your meetings: drives transcription and the language of the minutes |
 | Minutes Written By | Which AI writes the minutes, cleans up dictations and grows the glossary (any option from the table in section 1, or No AI). Choosing one that is not set up yet asks for its key or address and lets you pick a model |
 | Minutes Model | With Claude: Opus 5.5 (best quality, default), Sonnet 5.5 or Haiku 5.5 (most economical). With Gemini via Antigravity: its default or any model from its list. With OpenAI, a Gemini key, Ollama or another service: any model the service lists (“Refresh Model List”), plus changing or removing the key |
+| Claude Account | With Claude Code: which Claude account writes the minutes, when there is more than one on this Mac. Each account has its own Claude Code folder: **Default** is `~/.claude`, the one `claude` uses in Terminal; **Choose Another Account Folder…** picks or creates another (for example `~/.claude-work`), and **How to Log In to This Account…** gives the Terminal command to log in to it. The menu shows the account in use. With Claude Code, an `ANTHROPIC_API_KEY` in the environment is not passed on, so the subscription is used, not billed per use |
 | Set / Remove Claude API Key | The key is stored in the macOS Keychain |
 | Dictation | The dictation shortcut (⌥Space, ⌃⌥Space, ⌥⇧D, ⌃⇧D or off), **Type as You Speak**, **Clean Up Text with AI**, **Learn Glossary Automatically**, **Update Glossary Now** and **Open Glossary** |
 | Microphone | Which microphone records your voice (system default, the Mac's microphone, a headset…), plus **Test Microphone…** |
 | Shortcut | Changes the key combination |
 | Change Minutes Folder… | Saves the minutes somewhere else |
 | Sound on Start and Stop | Turns the confirmation sounds on or off |
+| Meeting Agenda… | Paste the agenda of the next meeting (✓ when one is waiting); the minutes go through it item by item |
+| Delete Kept Audio After | Never (default), 30, 60 or 90 days: older audio in `Audio/` is deleted at launch and after each meeting. The minutes stay |
+| Voice Library | **Remember Voices by Name** (off by default; asks first): keeps, on this Mac, a voice print of each person named in your minutes, and suggests their name in the next meetings. **Forget <name>…** deletes one person's voice and **Forget All Voices…** all of them. The minutes say which names were suggested by the library and which voices were remembered, so you can check them |
 | Keep Meeting Audio | Also saves the audio in `Audio/` inside the minutes folder (`.m4a`, about 15 MB per hour). A recording where almost nothing was recognized is always kept, even with this off |
 | Tell Speakers Apart by Voice | Splits the other people in the meeting by voice and leaves out what the microphone repeats (on by default) |
 | Open at Login | Opens the app when you log in |
@@ -211,6 +231,8 @@ You can also control it with links (macOS Shortcuts, Raycast, Stream Deck): `mee
 | [You] vs. [Meeting] | Every sentence comes with per-word timing; both tracks are interleaved in time order | The conversation timeline stays correct |
 | Who is who in [Meeting] | Speaker diarization on the meeting track, on device: pyannote Community-1 converted to Core ML ([FluidAudio](https://github.com/FluidInference/FluidAudio)). With two or more voices, the lines become [Person 1], [Person 2]…, and the AI that writes the minutes puts the names it hears in the conversation in their place. The models (about 22 MB) are downloaded once from Hugging Face the first time; menu: “Tell Speakers Apart by Voice” | Runs on the Mac, so the audio is not sent anywhere |
 | People heard twice | If you are in a room that joins the call through another computer (or the call plays on speakers), your microphone hears the same people again. Microphone voices that sound like a voice of the meeting track and speak at the same moments are left out; what the call missed stays, under that person | The same speech is not repeated as [You] |
+| Split fragments | A one- or two-word piece of someone's sentence that voice separation cut off and put between two lines of that person goes back into the sentence; lines of one person a few seconds apart become one. Short replies such as "yes" or "ok" stay where they are | Real interjections are most of the short lines, so only clear fragments move |
+| Names from earlier meetings | With **Remember Voices by Name** on, each voice is compared with the remembered ones; a name is suggested to the AI only above 0.7 likeness and clearly ahead of the next name. Measured on recorded work meetings: the same person in another meeting scored 0.64–0.92 (9 of 10 pairs above 0.73), different people at most 0.60 | The AI still follows the conversation when it says otherwise |
 | No duplicated echo | On speakers, the microphone also picks up the other people. Stretches of the microphone track that repeat, at the same moment, the words of the system track are dropped, as are stray words that leak from headphones while others talk | The same sentence never appears twice |
 | Minutes | Claude Code (`claude -p`), Antigravity (`agy -p`, Gemini) or the Claude API, always with the response validated by a JSON Schema | The `.md` format is always the same, whoever writes it |
 | Dictation | Global shortcut with key-down and key-up events. While speaking, a second `SpeechTranscriber` with `fastResults` + `volatileResults` in an analyzer of its own; its words are typed as Unicode keystrokes. At the end, the accurate transcription of the recording replaces them with the fewest keystrokes (delete back to the first difference, type the rest) | Partial results arrive about a second behind the voice only with `fastResults` and only in a separate analyzer (both tested); the accurate pass keeps the final text as good as before |
@@ -245,7 +267,9 @@ Estimate for **one hour of meeting** (about 15,000 transcript tokens): Opus ≈ 
 - **The audio never leaves your Mac.** Transcription is done by macOS itself, offline.
 - Only the transcript **text** is sent to write the minutes: to Anthropic (Claude Code or API) or to Google (Gemini through Antigravity), depending on your choice in the menu, under the terms of the account you use.
 - Raw audio is deleted once the minutes are saved, unless you turn on "Keep Meeting Audio" or almost nothing was recognized in a long recording (then it is kept in `Audio/`, so a meeting is never lost to a recording problem).
-- **Telling speakers apart** also runs on your Mac. The voices are compared only while a meeting is processed and nothing about them is saved. The models (about 22 MB) are downloaded once from Hugging Face; without them, the meeting track stays as one.
+- **Telling speakers apart** also runs on your Mac. The voices are compared only while a meeting is processed and nothing about them is saved, unless you turn on **Remember Voices by Name**.
+- **Voice Library** (off by default): a voice print identifies a person, so it is biometric data under laws such as the LGPD: tell the people you meet with and get their agreement before turning it on. The prints stay in `~/Library/Application Support/MeetingMinutes/voices.json`, readable only by you, and are never sent anywhere; the AI only gets the hint "Person 2 sounds like Ana". **Forget All Voices…** deletes them. The models (about 22 MB) are downloaded once from Hugging Face; without them, the meeting track stays as one.
+- **Ask the minutes:** the search runs on the Mac. Only when you press **Responder com a IA** are the passages listed on screen (at most about 12,000 characters) and your question sent to the AI chosen in the menu.
 - **Dictation:** the audio never leaves your Mac either. The text goes to the AI only while **Clean Up Text with AI** is on.
 - The last 300 dictations are kept on your Mac (`~/Library/Application Support/MeetingMinutes/dictations.jsonl`) for the glossary. When the glossary learns, recent dictations and minutes are sent to the AI you chose. Turn off **Learn Glossary Automatically** to stop that.
 - The AI only gets text, and no AI can run anything on your Mac: Claude Code is called with no tools, and Antigravity in plan mode inside its sandbox, so instructions spoken in a meeting cannot make them act.
@@ -296,7 +320,7 @@ The recording is kept. Open the app and use **Process Pending Recordings**.
 "/Applications/Prosa.app/Contents/MacOS/MeetingMinutes" --diagnose
 ```
 
-It shows the app's permissions, the meeting language, whether the speech model is installed, who writes the minutes and how many recordings are pending. The same binary also accepts `--transcribe <audio>`, `--process <folder>`, `--regenerate <file.md>`, `--dictate <audio>` (runs dictation on an audio file and prints each stage; nothing is typed), `--dictate-live <audio>` (plays an audio file into live dictation at real speed and prints what would be typed while speaking and at the end) and `--learn-glossary` (updates the glossary now).
+It shows the app's permissions, the meeting language, whether the speech model is installed, who writes the minutes and how many recordings are pending. The same binary also accepts `--transcribe <audio>`, `--process <folder>`, `--regenerate <file.md>`, `--dictate <audio>` (runs dictation on an audio file and prints each stage; nothing is typed), `--dictate-live <audio>` (plays an audio file into live dictation at real speed and prints what would be typed while speaking and at the end), `--learn-glossary` (updates the glossary now), `--excerpt` and `--score` (see "Measuring how well it does") and `--claude-account` (which Claude account writes the minutes, and the command to log in to it).
 
 ---
 
@@ -307,6 +331,13 @@ It shows the app's permissions, the meeting language, whether the speech model i
 ```bash
 python3 Tests/Evaluation/evaluate.py          # on-device steps only
 python3 Tests/Evaluation/evaluate.py --ai     # also the AI chosen in the menu
+```
+
+**Against your own meetings (the honest number):** export five minutes of a real transcript, correct the words and the speaker names by hand in any text editor, and measure Prosa against it. Keep the reference file and run `--score` again after every change or update.
+
+```bash
+/Applications/Prosa.app/Contents/MacOS/MeetingMinutes --excerpt "<minutes>.md" --from 10:00 --to 15:00 > reference.md
+/Applications/Prosa.app/Contents/MacOS/MeetingMinutes --score "<minutes>.md" reference.md
 ```
 
 Synthetic speech is easier than real people: add your own recordings to `Tests/Evaluation/real/` (see the README there) for more honest numbers.
@@ -360,13 +391,23 @@ Sources/MeetingMinutes/
   Recorder.swift                  Connects captures to tracks; pending recordings
   Transcription.swift             On-device transcription (SpeechAnalyzer)
   MeetingLanguage.swift           Meeting language and the translated headings of the minutes
-  TranscriptBuilder.swift         [You]/[Meeting]/[Person N], time order, echo removal
+  TranscriptBuilder.swift         [You]/[Meeting]/[Person N], time order, echo removal, split fragments
+  MeetingAlerts.swift             The warnings at the top of the minutes
+  VoiceLibrary.swift              Voices remembered by name between meetings (off by default)
+  AudioRetention.swift            Deletes kept audio after the chosen number of days
+  AccuracyScore.swift             --excerpt and --score: accuracy against a transcript corrected by hand
   VoiceSeparation.swift           Tells the people in the meeting track apart by voice (diarization)
 Vendor/FluidAudio/                FluidAudio 0.18.4 (Apache-2.0), trimmed to speaker diarization
   MinutesGenerator.swift          Minutes through Claude Code, Gemini (Antigravity) or the Claude API
   AIServices.swift                OpenAI, Gemini key, Ollama and other OpenAI-compatible services; their setup
   Processing.swift                From audio to .md; regenerate minutes from an .md
   Onboarding.swift                First launch and permissions
+  ViewerParsing.swift             Reads the minutes files the app writes (sections, tasks, times, agenda)
+  ViewerSearch.swift / ViewerAsk.swift   Search and "ask the minutes"
+  ViewerWeek.swift                The week of decisions and tasks
+  ViewerAudio.swift               Plays the kept audio from a line of the transcript
+  ViewerComponents.swift          Shared pieces of the reader window
+  DictationCommands.swift         Voice commands in dictation ("nova linha", "ponto final"…)
   MinutesViewer.swift             The minutes reader window (list, search, formatted minutes)
   Notifier.swift                  Notifications
   Support.swift                   Log, folders, settings, Keychain, helpers

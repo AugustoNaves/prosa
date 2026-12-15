@@ -76,12 +76,16 @@ enum TranscriptBuilder {
         }
         lines.sort { $0.start < $1.start }
 
-        // Merge consecutive sentences from the same speaker so it reads naturally.
+        return mergeSameSpeaker(joinSplitFragments(mergeSameSpeaker(lines)))
+    }
+
+    /// Merges consecutive lines of the same speaker, so a sentence split by a short pause reads as one.
+    static func mergeSameSpeaker(_ lines: [TranscriptLine]) -> [TranscriptLine] {
         var merged: [TranscriptLine] = []
         for line in lines {
             if var last = merged.last,
                last.speaker == line.speaker,
-               line.start - last.end < 2.0,
+               line.start - last.end < sameSpeakerGap,
                last.text.count + line.text.count < 700 {
                 last.text += " " + line.text
                 last.end = max(last.end, line.end)
@@ -91,6 +95,56 @@ enum TranscriptBuilder {
             }
         }
         return merged
+    }
+
+    /// Lines of the same speaker closer than this (s) are one line.
+    static let sameSpeakerGap: Double = 4.0
+    /// A fragment this close (s) to the lines around it belongs to them.
+    static let fragmentGap: Double = 1.5
+
+    /// Short replies that are real turns even when someone else talks right before and after.
+    static let interjections: Set<String> = [
+        "sim", "nao", "ta", "beleza", "perfeito", "ok", "okay", "isso", "exato", "exatamente", "entendi", "certo",
+        "claro", "combinado", "otimo", "boa", "show", "top", "legal", "uhum", "aham", "hum", "e", "ne", "pois", "verdade",
+        "obrigado", "obrigada", "valeu", "tchau", "oi", "ola", "bom", "dia", "tarde", "noite", "sei", "concordo",
+        "yes", "no", "right", "sure", "exactly", "thanks", "great", "yeah", "yep", "nope", "si", "vale",
+    ]
+
+    /// A one- or two-word line between two lines of one other speaker, with almost no gap, is
+    /// usually a piece of that speaker's sentence that the voice separation cut off ("do
+    /// relatório", "pra você"). It goes back into that sentence. Real interjections ("beleza",
+    /// "sim") stay where they are.
+    static func joinSplitFragments(_ lines: [TranscriptLine]) -> [TranscriptLine] {
+        var output: [TranscriptLine] = []
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            let words = normalizedWords(line.text)
+            if let previous = output.last, index + 1 < lines.count {
+                let next = lines[index + 1]
+                if (1...2).contains(words.count),
+                   !words.allSatisfy({ interjections.contains($0) }),
+                   previous.speaker == next.speaker, previous.speaker != line.speaker,
+                   line.start - previous.end <= fragmentGap, next.start - line.end <= fragmentGap {
+                    var joined = previous
+                    joined.text += " " + line.text + " " + next.text
+                    joined.end = max(previous.end, next.end)
+                    output[output.count - 1] = joined
+                    index += 2
+                    continue
+                }
+            }
+            output.append(line)
+            index += 1
+        }
+        return output
+    }
+
+    /// Lowercase words without accents or punctuation, for comparing what was said.
+    static func normalizedWords(_ text: String) -> [String] {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
     }
 
     /// Number of words in the transcript.
