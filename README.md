@@ -190,7 +190,7 @@ The headings and the `[You]` / `[Meeting]` labels follow the meeting language (b
 | Item | What it does |
 |---|---|
 | Start / Stop Recording | Same as the shortcut |
-| Open Minutes… | Opens Prosa's reader: every meeting in a list (newest first), the minutes formatted on the right, a search over all minutes and transcripts, and buttons to copy the minutes or open the `.md`. Clicking a "Minutes ready" notification opens it too. A time at the end of a topic, decision, task or agenda item (`[00:04:12]`) jumps to that line of the transcript. With **Keep Meeting Audio** on, each line has a play button that plays both tracks from that moment (Esc stops). **Pergunte às atas** (Ask the minutes) finds the passages of all your minutes that answer a question, on the Mac; **Responder com a IA** then sends only those passages to the AI chosen in the menu, which answers citing meeting and time (it asks before the first time) |
+| Open Minutes… | Opens Prosa's reader: every meeting in a list (newest first), the minutes formatted on the right, a search over all minutes and transcripts, and buttons to copy the minutes or open the `.md`. Clicking a "Minutes ready" notification opens it too. A time at the end of a topic, decision, task or agenda item (`[00:04:12]`) jumps to that line of the transcript. With **Keep Meeting Audio** on, each line has a play button that plays both tracks from that moment (Esc stops). **Pergunte às atas** (Ask the minutes) finds the passages of all your minutes that answer a question, on the Mac; **Responder com a IA** then sends only those passages to the AI chosen in the menu, which answers citing meeting and time (it asks before the first time). **Tarefas** (Tasks, ⌘1) lists every task of every meeting, filtered by status, person (including "no owner") and due date, grouped by due date or meeting, with a button to copy the filtered list; **Semana** is ⌘2 and **Pergunte às atas** ⌘3. In a meeting: **Copiar** copies the minutes, a summary with tasks for WhatsApp or e-mail, or everything with the transcript; **Exportar** saves a PDF or Word (`.docx`) file; **Revisada** (⌥⌘R) marks the minutes as reviewed; alerts at the top show unreviewed minutes, unnamed voices and tasks without an owner; tasks can be ticked and their text, owner and due date edited; a click on a speaker's name renames them in that line only or in the whole meeting; each line can be copied with its time. The button at the bottom of the sidebar switches between automatic, light and dark |
 | This Week… | Opens the reader on the week: every decision and task of the last 7 days, meeting by meeting, with owner and due date (⌘[ and ⌘] move a week; built from the files, no AI) |
 | Open Minutes Folder | Opens the folder where the minutes are saved |
 | Open Latest Minutes | Opens the last minutes in the reader |
@@ -269,6 +269,7 @@ Estimate for **one hour of meeting** (about 15,000 transcript tokens): Opus ≈ 
 - Raw audio is deleted once the minutes are saved, unless you turn on "Keep Meeting Audio" or almost nothing was recognized in a long recording (then it is kept in `Audio/`, so a meeting is never lost to a recording problem).
 - **Telling speakers apart** also runs on your Mac. The voices are compared only while a meeting is processed and nothing about them is saved, unless you turn on **Remember Voices by Name**.
 - **Voice Library** (off by default): a voice print identifies a person, so it is biometric data under laws such as the LGPD: tell the people you meet with and get their agreement before turning it on. The prints stay in `~/Library/Application Support/MeetingMinutes/voices.json`, readable only by you, and are never sent anywhere; the AI only gets the hint "Person 2 sounds like Ana". **Forget All Voices…** deletes them. The models (about 22 MB) are downloaded once from Hugging Face; without them, the meeting track stays as one.
+- **What you change in the reader** (reviewed, tasks done or edited, renamed speakers) is kept in a hidden file, `.prosa-viewer.json`, in the minutes folder, so it travels with the minutes if you copy or back up the folder. The `.md` files are never changed by the reader.
 - **Ask the minutes:** the search runs on the Mac. Only when you press **Responder com a IA** are the passages listed on screen (at most about 12,000 characters) and your question sent to the AI chosen in the menu.
 - **Dictation:** the audio never leaves your Mac either. The text goes to the AI only while **Clean Up Text with AI** is on.
 - The last 300 dictations are kept on your Mac (`~/Library/Application Support/MeetingMinutes/dictations.jsonl`) for the glossary. When the glossary learns, recent dictations and minutes are sent to the AI you chose. Turn off **Learn Glossary Automatically** to stop that.
@@ -406,7 +407,10 @@ Vendor/FluidAudio/                FluidAudio 0.18.4 (Apache-2.0), trimmed to spe
   ViewerSearch.swift / ViewerAsk.swift   Search and "ask the minutes"
   ViewerWeek.swift                The week of decisions and tasks
   ViewerAudio.swift               Plays the kept audio from a line of the transcript
-  ViewerComponents.swift          Shared pieces of the reader window
+  ViewerComponents.swift          Shared pieces of the reader window (colors, logo, time links, chips)
+  ViewerTasks.swift               Every task of every meeting, with filters
+  ViewerStore.swift               What you change in the reader (.prosa-viewer.json), kept apart from the .md
+  ViewerExport.swift              Copy formats and PDF / Word export
   DictationCommands.swift         Voice commands in dictation ("nova linha", "ponto final"…)
   MinutesViewer.swift             The minutes reader window (list, search, formatted minutes)
   Notifier.swift                  Notifications

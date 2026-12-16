@@ -69,6 +69,9 @@ enum MinutesVocabulary {
     static let postponed = ["adiado", "postponed", "aplazado", "pospuesto", "reporte", "vertagt", "rinviato"]
     static let notDiscussed = ["nao discutido", "not discussed", "no discutido", "non discute", "nicht besprochen", "non discusso"]
 
+    static let toBeDefined = Set<String>(["a definir", "tbd", "por definir", "a definire", "offen", "da definire", "sem dono", "sem responsavel", "unassigned", "none", "-"])
+    static let personPrefixes = ["pessoa ", "person ", "persona ", "personne "]
+
     /// Lines the app writes when a section is empty or was not generated.
     static let placeholders = Set<String>([
         "nenhum topico identificado.", "nenhuma decisao registrada.", "nenhuma tarefa combinada.",

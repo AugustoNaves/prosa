@@ -58,7 +58,7 @@ final class MinutesAskModel: ObservableObject {
         let question = askedQuestion
         let (context, passages) = index.context(
             for: results, budget: Self.contextBudget,
-            dateText: { date in date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute()) },
+            dateText: { date in date.viewerText(.dateTime.day().month(.abbreviated).year().hour().minute()) },
             sectionName: ViewerText.sectionName
         )
         cited = passages
@@ -131,7 +131,7 @@ final class MinutesAskModel: ObservableObject {
             let links = numbers.map { n -> String in
                 guard n >= 1, n <= passages.count else { return "" }
                 let p = passages[n - 1]
-                var label = names[p.documentURL] ?? p.documentDate.formatted(.dateTime.day().month(.abbreviated))
+                var label = names[p.documentURL] ?? p.documentDate.viewerText(.dateTime.day().month(.abbreviated))
                 label += " · " + (p.time ?? ViewerText.sectionName(p.section))
                 return "[\(label)](prosa-cite:\(n))"
             }.filter { !$0.isEmpty }
@@ -147,6 +147,7 @@ final class MinutesAskModel: ObservableObject {
 struct MinutesAskView: View {
     @ObservedObject var model: MinutesViewerModel
     @ObservedObject var ask: MinutesAskModel
+    @ObservedObject var store: ViewerStore
     @AppStorage("viewerAskAIConsent") private var consented = false
     @State private var confirming = false
     @State private var showAll = false
@@ -191,6 +192,7 @@ struct MinutesAskView: View {
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(ProsaTheme.canvas)
         .navigationTitle(t("Pergunte às atas", "Ask the Minutes"))
         .task { await ask.refreshEngine() }
         .onAppear { if ask.askedQuestion.isEmpty { fieldFocused = true } }
@@ -242,7 +244,7 @@ struct MinutesAskView: View {
                         .lineSpacing(3)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .background(ProsaTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                         .environment(\.openURL, OpenURLAction { url in
                             guard let passage = ask.citation(url) else { return .discarded }
                             model.open(passage.documentURL, at: passage.time, entry: passage.entry)
@@ -269,7 +271,7 @@ struct MinutesAskView: View {
             ForEach(Array(shown.enumerated()), id: \.element.id) { number, result in
                 PassageRow(number: number + 1, passage: result.passage,
                            document: model.documents.first { $0.url == result.passage.documentURL },
-                           model: model)
+                           model: model, store: store)
             }
             if !showAll, ask.results.count > shown.count {
                 Button(t("Mostrar mais \(ask.results.count - shown.count)", "Show \(ask.results.count - shown.count) more")) {
@@ -287,7 +289,23 @@ struct PassageRow: View {
     let passage: MinutesPassage
     let document: MinutesDocument?
     @ObservedObject var model: MinutesViewerModel
+    @ObservedObject var store: ViewerStore
     private let t = ViewerText.t
+
+    private var resolvedSpeaker: String? {
+        guard let speaker = passage.speaker else { return nil }
+        guard let doc = document else { return speaker }
+        var ordinal = 0
+        for (i, entry) in doc.entries.enumerated() {
+            if case let .transcript(_, original, _) = entry.line {
+                if i == passage.entry {
+                    return store.resolvedSpeaker(transcriptOrdinal: ordinal, original: original, in: doc)
+                }
+                ordinal += 1
+            }
+        }
+        return speaker
+    }
 
     var body: some View {
         let canPlay = passage.time != nil && !MinutesAudioPlayer.tracks(for: passage.documentURL).isEmpty
@@ -295,13 +313,13 @@ struct PassageRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("#\(number)").font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
                 Button { model.open(passage.documentURL, at: nil, entry: passage.entry) } label: {
-                    Text(document?.shortName ?? passage.documentDate.formatted(.dateTime.day().month().year()))
+                    Text(document?.shortName ?? passage.documentDate.viewerText(.dateTime.day().month().year()))
                         .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.link)
                 .help(t("Abrir a ata", "Open the minutes"))
                 Text(ViewerText.sectionName(passage.section)).font(.caption).foregroundStyle(.secondary)
-                if let speaker = passage.speaker {
+                if let speaker = resolvedSpeaker {
                     Text(speaker).font(.caption).foregroundStyle(.secondary)
                 }
                 if let time = passage.time {
@@ -314,7 +332,7 @@ struct PassageRow: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
+        .background(ProsaTheme.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ProsaTheme.border))
     }
 }
